@@ -20,6 +20,8 @@ export default function SuperAdminInstitutionScope({ children }: { children: Rea
 
   useEffect(() => {
     if (!isSuperAdmin) {
+      sessionStorage.removeItem(SCOPE_KEY);
+      setSelectedId("");
       setLoading(false);
       return;
     }

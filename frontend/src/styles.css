@@ -2438,6 +2438,27 @@ table input {
   border-bottom-color: #cbd5e1;
 }
 
+/* Paso 4 del generador de Apoyo Educativo: un color estable por tipo y cebra. */
+table.apoyo-educativo-descripciones tbody tr:nth-child(odd) > td {
+  background-color: #ffffff !important;
+  color: #0f172a;
+}
+
+table.apoyo-educativo-descripciones tbody tr:nth-child(even) > td {
+  background-color: #f8fafc !important;
+  color: #0f172a;
+}
+
+table.apoyo-educativo-descripciones tbody tr[style*="--apoyo-tipo-hue"]:nth-child(odd) > td {
+  background-color: hsla(var(--apoyo-tipo-hue), 82%, 94%, 1) !important;
+  color: #0f172a;
+}
+
+table.apoyo-educativo-descripciones tbody tr[style*="--apoyo-tipo-hue"]:nth-child(even) > td {
+  background-color: hsla(var(--apoyo-tipo-hue), 78%, 84%, 1) !important;
+  color: #0f172a;
+}
+
 .adecuacion-zebra-list input,
 .adecuacion-zebra-list select,
 .adecuacion-zebra-list textarea {
@@ -2693,5 +2714,435 @@ div[style*="background:#f8fafc"] textarea {
 @media (max-width: 520px) {
   .gestion-report-type-selector {
     min-width: 0;
+  }
+}
+
+.horarios-cuidados-page {
+  width: min(100%, 1500px);
+  margin-inline: auto;
+  display: grid;
+  gap: 18px;
+  color: #10243a;
+}
+
+.horarios-cuidados-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding: 6px 2px;
+}
+
+.horarios-cuidados-heading h1 {
+  margin: 2px 0 6px;
+  color: #f8fafc;
+  font-size: clamp(25px, 3vw, 34px);
+}
+
+.horarios-cuidados-heading p:not(.eyebrow) {
+  margin: 0;
+  color: #d5e2ef;
+  font-size: 15px;
+}
+
+.horarios-cuidados-heading .eyebrow {
+  margin: 0;
+  color: #5eead4;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+
+.horarios-cuidados-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.horarios-cuidados-year,
+.horarios-cuidados-count {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 7px 13px;
+  border: 1px solid #67e8f9;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #164e63 !important;
+  font-weight: 800;
+}
+
+.horarios-cuidados-card {
+  display: grid;
+  gap: 18px;
+  padding: clamp(16px, 2.4vw, 26px);
+  border: 1px solid #cbd5e1;
+  border-radius: 18px;
+  background: #fff;
+  color: #10243a;
+  box-shadow: 0 10px 28px rgba(2, 8, 23, .13);
+}
+
+.horarios-cuidados-section-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.horarios-cuidados-section-title > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.horarios-cuidados-step {
+  display: inline-grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #0f766e;
+  color: #fff;
+  font-size: 17px;
+  font-weight: 900;
+}
+
+.horarios-cuidados-section-title h2 {
+  margin: 0;
+  color: #10243a !important;
+  font-size: 20px;
+}
+
+.horarios-cuidados-section-title p {
+  margin: 4px 0 0;
+  color: #334155 !important;
+  font-size: 14px;
+}
+
+.horarios-cuidados-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(170px, 1fr));
+  gap: 14px;
+}
+
+.horarios-cuidados-subject-grid {
+  grid-template-columns: repeat(2, minmax(200px, 1fr));
+  max-width: 760px;
+}
+
+.horarios-cuidados-form-grid label {
+  display: grid;
+  gap: 7px;
+  color: #25364a;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.horarios-cuidados-form-grid input,
+.horarios-cuidados-form-grid select {
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 11px;
+  border: 1px solid #94a3b8;
+  border-radius: 9px;
+  background: #fff;
+  color: #10243a;
+  font-size: 15px;
+}
+
+.horarios-cuidados-form-grid input:focus,
+.horarios-cuidados-form-grid select:focus {
+  outline: 3px solid #99f6e4;
+  border-color: #0f766e;
+}
+
+.horarios-cuidados-form-grid select:disabled {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.horarios-cuidados-picklist {
+  min-width: 0;
+  margin: 0;
+  padding: 13px 14px 15px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.horarios-cuidados-picklist legend {
+  padding: 0 6px;
+  color: #12365a;
+  font-size: 15px;
+  font-weight: 900;
+}
+
+.horarios-cuidados-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 9px;
+}
+
+.horarios-cuidados-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 8px 11px;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  background: #fff;
+  color: #152d44;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.horarios-cuidados-check input {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  accent-color: #0f766e;
+}
+
+.horarios-cuidados-check span {
+  display: grid;
+  gap: 3px;
+  color: #152d44 !important;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.horarios-cuidados-check small {
+  color: #42566d !important;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.horarios-cuidados-check.all-groups {
+  width: fit-content;
+  min-width: min(100%, 300px);
+  margin-bottom: 10px;
+  border-color: #5eead4;
+  background: #ecfdf5;
+}
+
+.horarios-cuidados-check:has(input:checked) {
+  border-color: #0f766e;
+  background: #f0fdfa;
+  box-shadow: 0 0 0 2px rgba(15, 118, 110, .1);
+}
+
+.horarios-cuidados-muted {
+  margin: 2px 0;
+  color: #536579;
+  font-size: 14px;
+}
+
+.horarios-cuidados-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.horarios-cuidados-add-hint {
+  color: #475569;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.horarios-cuidados-actions .primary-btn:disabled {
+  border-color: #94a3b8;
+  background: #cbd5e1;
+  color: #475569;
+  cursor: not-allowed;
+  opacity: 1;
+  box-shadow: none;
+}
+
+.horarios-cuidados-alert {
+  padding: 12px 15px;
+  border-radius: 10px;
+  font-weight: 700;
+}
+
+.horarios-cuidados-alert.error {
+  border: 1px solid #fca5a5;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.horarios-cuidados-alert.success {
+  border: 1px solid #86efac;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.horarios-cuidados-empty {
+  padding: 24px;
+  border: 1px dashed #94a3b8;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #475569;
+  text-align: center;
+}
+
+.horarios-cuidados-table {
+  min-width: 900px;
+  color: #10243a !important;
+}
+
+.horarios-cuidados-table thead th {
+  background: #e2e8f0 !important;
+  color: #10243a !important;
+  font-weight: 900;
+}
+
+.horarios-cuidados-table tbody td {
+  background: #fff !important;
+  color: #10243a !important;
+  font-size: 14px;
+}
+
+.horarios-cuidados-table tbody tr:nth-child(even) td {
+  background: #f1f5f9 !important;
+}
+
+.horarios-cuidados-table td small {
+  display: block;
+  margin-top: 4px;
+  color: #475569 !important;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.horarios-cuidados-table td strong {
+  color: #10243a !important;
+}
+
+.horarios-cuidados-history-table {
+  min-width: 1450px;
+}
+
+.horarios-cuidados-line-actions,
+.horarios-cuidados-history-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.horarios-cuidados-history-actions small {
+  color: #475569 !important;
+  white-space: nowrap;
+}
+
+.horarios-cuidados-edit-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid #fbbf24;
+  border-radius: 10px;
+  background: #fffbeb;
+  color: #78350f;
+  font-weight: 700;
+}
+
+.horarios-cuidados-remove {
+  padding: 6px 10px;
+  border: 1px solid #fca5a5;
+  border-radius: 8px;
+  background: #fff !important;
+  color: #991b1b !important;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.horarios-cuidados-open {
+  min-height: 35px;
+  padding: 6px 11px;
+  border: 1px solid #0f766e;
+  border-radius: 8px;
+  background: #ecfdf5 !important;
+  color: #115e59 !important;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.horarios-cuidados-open:disabled {
+  cursor: wait;
+  opacity: .7;
+}
+
+.horarios-cuidados-generate {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px;
+  border: 1px solid #99f6e4;
+  border-radius: 12px;
+  background: #f0fdfa;
+}
+
+.horarios-cuidados-generate > div {
+  display: grid;
+  gap: 4px;
+  max-width: 780px;
+  color: #134e4a;
+}
+
+.horarios-cuidados-generate span {
+  color: #315b58;
+  font-size: 13px;
+}
+
+.horarios-cuidados-generate .primary-btn:disabled {
+  border-color: #94a3b8;
+  background: #cbd5e1;
+  color: #475569;
+  cursor: not-allowed;
+  opacity: 1;
+  box-shadow: none;
+}
+
+@media (max-width: 1100px) {
+  .horarios-cuidados-form-grid {
+    grid-template-columns: repeat(2, minmax(150px, 1fr));
+  }
+
+  .horarios-cuidados-subject-grid {
+    grid-template-columns: repeat(2, minmax(150px, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .horarios-cuidados-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .horarios-cuidados-heading-actions,
+  .horarios-cuidados-generate,
+  .horarios-cuidados-generate .primary-btn {
+    width: 100%;
+  }
+
+  .horarios-cuidados-heading-actions {
+    justify-content: space-between;
+  }
+
+  .horarios-cuidados-section-title h2 {
+    font-size: 18px;
   }
 }

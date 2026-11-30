@@ -7,6 +7,7 @@ type AuthUser = {
   institucionId: number | null;
   sedeId?: number | null;
   roles: string[];
+  rolActivo?: string;
   nombre: string;
   institucionNombre?: string | null;
   institucionNombreComercial?: string | null;
@@ -14,19 +15,41 @@ type AuthUser = {
   debeCambiarClave?: boolean;
   tipoUsuario?: string | null;
   estudianteId?: number | null;
+  instituciones?: AuthInstitution[];
+  contextos?: AuthContextOption[];
+};
+
+export type AuthInstitution = {
+  institucionId: number;
+  sedeId?: number | null;
+  institucionNombre?: string | null;
+  institucionNombreComercial?: string | null;
+  institucionLogoUrl?: string | null;
+  roles: string[];
+};
+
+export type AuthContextOption = {
+  institucionId: number | null;
+  institucionNombre?: string | null;
+  institucionNombreComercial?: string | null;
+  institucionLogoUrl?: string | null;
+  rolActivo: string;
 };
 
 type LoginResult = {
-  token: string;
+  token?: string;
   user: AuthUser | null;
   requiereCambioClave?: boolean;
+  requiereSeleccionContexto?: boolean;
+  contextos?: AuthContextOption[];
 };
 
 type AuthContextType = {
   user: AuthUser | null;
   token: string | null;
   loading: boolean;
-  login: (correo: string, password: string) => Promise<LoginResult>;
+  login: (correo: string, password: string, institucionId?: number | null, rolActivo?: string) => Promise<LoginResult>;
+  switchContext: (institucionId: number | null, rolActivo: string) => Promise<void>;
   logout: () => void;
   refreshMe: () => Promise<void>;
   setUser: React.Dispatch<React.SetStateAction<AuthUser | null>>;
@@ -56,13 +79,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
-  async function login(correo: string, password: string): Promise<LoginResult> {
-    const response = await api.post("/auth/login", { correo, password });
+  async function login(correo: string, password: string, institucionId?: number | null, rolActivo?: string): Promise<LoginResult> {
+    const response = await api.post("/auth/login", { correo, password, institucionId, rolActivo });
     const data = response.data?.data || response.data;
 
-    if (!data?.token) {
-      throw new Error("No se recibió token");
+    if (data?.requiereSeleccionContexto) {
+      localStorage.removeItem(TOKEN_KEY);
+      setToken(null);
+      setUser(null);
+      return {
+        token: undefined,
+        user: null,
+        requiereSeleccionContexto: true,
+        contextos: Array.isArray(data.contextos) ? data.contextos : []
+      };
     }
+
+    if (!data?.token) throw new Error("No se recibió token");
 
     localStorage.setItem(TOKEN_KEY, data.token);
     setToken(data.token);
@@ -75,6 +108,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         data?.requiereCambioClave === true ||
         data?.user?.debeCambiarClave === true
     };
+  }
+
+  async function switchContext(institucionId: number | null, rolActivo: string) {
+    const response = await api.post("/auth/switch-context", { institucionId, rolActivo });
+    const data = response.data?.data || response.data;
+    if (!data?.token || !data?.user) throw new Error("No se recibió la nueva sesión");
+
+    localStorage.setItem(TOKEN_KEY, data.token);
+    setToken(data.token);
+    setUser(data.user);
+    window.location.assign("/");
   }
 
   function logout() {
@@ -103,6 +147,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       token,
       loading,
       login,
+      switchContext,
       logout,
       refreshMe,
       setUser

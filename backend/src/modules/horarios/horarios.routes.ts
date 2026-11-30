@@ -298,8 +298,13 @@ async function getHorarioPorProfesor(params: {
       FROM dbo.HorarioDocente hd
       INNER JOIN dbo.Usuario u
         ON u.UsuarioId = hd.UsuarioId
-       AND u.InstitucionId = @institucionId
        AND u.Activo = 1
+       AND EXISTS (
+         SELECT 1 FROM dbo.UsuarioInstitucion ui
+         WHERE ui.UsuarioId = u.UsuarioId
+           AND ui.InstitucionId = @institucionId
+           AND ui.Activo = 1
+       )
       INNER JOIN dbo.HorarioGrupo hg
         ON hg.HorarioGrupoId = hd.HorarioGrupoId
        AND hg.Activo = 1
@@ -978,7 +983,12 @@ router.get("/busqueda", async (req, res) => {
           INNER JOIN dbo.AsignacionDocente ad
             ON ad.UsuarioId = u.UsuarioId
            AND ad.Activo = 1
-          WHERE u.InstitucionId = @institucionId
+           AND ad.InstitucionId = @institucionId
+          WHERE u.Activo = 1
+            AND EXISTS (
+              SELECT 1 FROM dbo.UsuarioInstitucion ui
+              WHERE ui.UsuarioId = u.UsuarioId AND ui.InstitucionId = @institucionId AND ui.Activo = 1
+            )
             AND (
               u.Correo LIKE @profesor
               OR u.Nombre LIKE @profesor

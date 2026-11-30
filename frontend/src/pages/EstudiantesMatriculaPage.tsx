@@ -8,16 +8,32 @@ import {
   groupLevel, levelName, sortedGroups, automaticEnrollment, transportDescription, asDate, asFlag, asText, enrollmentError, enrollmentForm, enrollmentPayload, fullName, phonePayload,
   guardianForm, guardiansForm, isActiveEnrollment, previousEnrollment,
   saveCombined, studentError, studentForm, studentHistory, studentPayload, validAdecuacion,
-  type EnrollmentForm, type GuardianForm, type RecordData, type StudentForm
+  transportModeOptions, type EnrollmentForm, type GuardianForm, type RecordData, type StudentForm
 } from "../features/estudiantes-matricula/model";
 import "./EstudiantesMatriculaPage.css";
 
-type Catalogs = { years: RecordData[]; groups: RecordData[]; specialties: RecordData[]; types: RecordData[]; supports: RecordData[]; routes: RecordData[]; identificationTypes: RecordData[]; nationalities: RecordData[]; guardianTypes: RecordData[]; domain: string };
-const emptyCatalogs: Catalogs = { years: [], groups: [], specialties: [], types: [], supports: [], routes: [], identificationTypes: [], nationalities: [], guardianTypes: [], domain: "" };
+type Catalogs = { years: RecordData[]; groups: RecordData[]; specialties: RecordData[]; types: RecordData[]; supports: RecordData[]; routes: RecordData[]; identificationTypes: RecordData[]; nationalities: RecordData[]; guardianTypes: RecordData[]; provinces: RecordData[]; cantons: RecordData[]; districts: RecordData[]; domain: string };
+const emptyCatalogs: Catalogs = { years: [], groups: [], specialties: [], types: [], supports: [], routes: [], identificationTypes: [], nationalities: [], guardianTypes: [], provinces: [], cantons: [], districts: [], domain: "" };
 type ConductaFaltaCatalog = { FaltaConductaId: number; TipoFalta: string; Falta: string; Articulo: string };
 const errorText = (error: any) => error?.response?.data?.message || error?.message || "No se pudo completar la operación. Intentá nuevamente.";
 const fingerprint = (form: StudentForm, guardians: GuardianForm[]) => JSON.stringify(studentPayload(form, guardians));
 const isValidEmail = (value: unknown) => /^\S+@\S+\.\S+$/.test(asText(value).trim());
+function earlyEnrollmentOpen(year: RecordData) {
+  if (asFlag(year.Activo) || !asFlag(year.MatriculaAnticipadaHabilitada)) return false;
+  const start = asText(year.FechaInicioMatriculaAnticipada).slice(0, 10);
+  const end = asText(year.FechaFinMatriculaAnticipada).slice(0, 10);
+  const today = getCostaRicaIsoDate();
+  return !!start && !!end && today >= start && today <= end;
+}
+
+function defaultEnrollmentType(history: RecordData[], yearId: string, types: RecordData[]) {
+  const desired = previousEnrollment(history, yearId) ? "Regular" : "Nuevo Ingreso";
+  return asText(types.find(type => asText(type.Descripcion).trim().toLocaleLowerCase() === desired.toLocaleLowerCase() && asFlag(type.Activo))?.Descripcion);
+}
+
+function normalizedCatalogValue(value: unknown) {
+  return asText(value).trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase();
+}
 
 function Field({ label, children, wide = false, className = "" }: { label: string; children: ReactNode; wide?: boolean; className?: string }) {
   return <label className={`${wide ? "em-field em-wide" : "em-field"} ${className}`.trim()}><span>{label}</span>{children}</label>;
@@ -25,16 +41,16 @@ function Field({ label, children, wide = false, className = "" }: { label: strin
 function Check({ label, checked, onChange, disabled = false, help }: { label: string; checked: boolean; onChange?: (value: boolean) => void; disabled?: boolean; help?: string }) {
   return <label className="em-check" title={help}><input type="checkbox" checked={checked} disabled={disabled} onChange={e => onChange?.(e.target.checked)} />{label}</label>;
 }
-function CatalogSelect({ value, onChange, rows, idKey, textKey = "Descripcion", optionTitleKey, placeholder = "Seleccione", currentLabel, legacyLabel, required = false }: {
-  value: string; onChange: (value: string) => void; rows: RecordData[]; idKey: string; textKey?: string; optionTitleKey?: string; placeholder?: string; currentLabel?: string; legacyLabel?: string; required?: boolean;
+function CatalogSelect({ value, onChange, rows, idKey, textKey = "Descripcion", optionTitleKey, placeholder = "Seleccione", currentLabel, legacyLabel, required = false, allowInactive = false, inactiveLabel = " (matrícula anticipada)" }: {
+  value: string; onChange: (value: string) => void; rows: RecordData[]; idKey: string; textKey?: string; optionTitleKey?: string; placeholder?: string; currentLabel?: string; legacyLabel?: string; required?: boolean; allowInactive?: boolean; inactiveLabel?: string;
 }) {
-  const selectable = rows.filter(row => asFlag(row.Activo) || asText(row[idKey]) === value);
+  const selectable = rows.filter(row => asFlag(row.Activo) || allowInactive && earlyEnrollmentOpen(row) || asText(row[idKey]) === value);
   const selectedTitle = optionTitleKey ? asText(rows.find(row => asText(row[idKey]) === value)?.[optionTitleKey]) : "";
   return <select value={value || (legacyLabel ? "__legacy__" : "")} title={selectedTitle || undefined} required={required} onChange={e => { if (e.target.value !== "__legacy__") onChange(e.target.value); }}>
     <option value="">{placeholder}</option>
     {!value && legacyLabel && <option value="__legacy__">{legacyLabel} (valor registrado)</option>}
     {value && !selectable.some(row => asText(row[idKey]) === value) && <option value={value}>{currentLabel || value} (valor registrado)</option>}
-    {selectable.map(row => <option key={row[idKey]} value={row[idKey]} title={optionTitleKey ? asText(row[optionTitleKey]) : undefined} disabled={!asFlag(row.Activo)}>{row[textKey]}{!asFlag(row.Activo) ? " (inactivo)" : ""}{row.PermiteMultiplesPorSeccion ? " · varias especialidades por sección" : ""}</option>)}
+    {selectable.map(row => <option key={row[idKey]} value={row[idKey]} title={optionTitleKey ? asText(row[optionTitleKey]) : undefined} disabled={!asFlag(row.Activo) && !(allowInactive && earlyEnrollmentOpen(row))}>{row[textKey]}{!asFlag(row.Activo) ? inactiveLabel : ""}{row.PermiteMultiplesPorSeccion ? " · varias especialidades por sección" : ""}</option>)}
   </select>;
 }
 
@@ -63,9 +79,11 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
   const [guardians, setGuardians] = useState(() => guardiansForm());
   const [savedStudent, setSavedStudent] = useState(() => fingerprint(studentForm(), guardiansForm()));
   const [history, setHistory] = useState<RecordData[]>([]);
+  const [earlyEnrollmentRecords, setEarlyEnrollmentRecords] = useState<RecordData[]>([]);
   const [historyReady, setHistoryReady] = useState(false);
   const [showInactiveHistory, setShowInactiveHistory] = useState(false);
   const [enrollment, setEnrollment] = useState(() => enrollmentForm());
+  const [transportDetailsCollapsed, setTransportDetailsCollapsed] = useState(false);
   const [savedEnrollment, setSavedEnrollment] = useState(() => JSON.stringify(enrollmentForm()));
   const [editingId, setEditingId] = useState<number | null>(null);
   const [busy, setBusy] = useState("");
@@ -139,12 +157,20 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
   const edited = history.find(row => Number(row.MatriculaId) === editingId);
   const inactiveEnrollment = !!edited && !isActiveEnrollment(edited);
   const yearActive = catalogs.years.some(year => asText(year.AnioLectivoId) === enrollment.anioLectivoId && asFlag(year.Activo));
-  const isTransfer = !!edited && asText(edited.GrupoId) !== enrollment.grupoId;
+  const selectedYear = catalogs.years.find(year => asText(year.AnioLectivoId) === enrollment.anioLectivoId);
+  const earlyEnrollment = !yearActive && !!selectedYear && earlyEnrollmentOpen(selectedYear);
+  const selectableYears = catalogs.years.filter(year => asFlag(year.Activo) || earlyEnrollmentOpen(year));
+  const existingEarlyEnrollment = earlyEnrollmentRecords.find(row => asText(row.AnioLectivoId) === enrollment.anioLectivoId && asText(row.Estado) === "PENDIENTE");
+  const isTransfer = !!edited && Number(edited.GrupoId || 0) > 0 && asText(edited.GrupoId) !== enrollment.grupoId;
   const prior = previousEnrollment(history, enrollment.anioLectivoId);
   const groupOptions = sortedGroups(catalogs.groups.filter(group => asText(group.AnioLectivoId) === enrollment.anioLectivoId));
 
   const suspended = asFlag(selected?.Suspendido);
   const derivedEnrollment = automaticEnrollment(enrollment, form, guardians, catalogs.groups, catalogs.routes);
+  const priorEnrollmentLevel = Number(prior?.NivelAcademico || prior?.GrupoNivelAcademico || 0) || null;
+  const selectedEnrollmentLevel = Number(derivedEnrollment.nivelAcademico || 0) || null;
+  const requiresRepitente = !!priorEnrollmentLevel && selectedEnrollmentLevel === priorEnrollmentLevel;
+  useEffect(() => { setTransportDetailsCollapsed(false); }, [selected?.EstudianteId, enrollment.anioLectivoId]);
   const destinatariosBoletaCorreo = guardians.filter(guardian => guardian.aceptaCorreo && isValidEmail(guardian.correo));
   const puedeEnviarBoletaCorreo = !!editingId && !studentDirty && destinatariosBoletaCorreo.length > 0;
   const bienvenidaCorreoDisponible = !!principalGuardian?.esPrincipal && principalGuardian.aceptaCorreo && isValidEmail(principalGuardian.correo);
@@ -166,6 +192,13 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
       : "Enviar la boleta de matrícula al correo de los encargados que aceptaron recibirla.";
   const levelOptions = [...new Set(groupOptions.map(groupLevel).map(level => Number(level)).filter(level => level >= 7 && level <= 12))].sort((a, b) => a - b);
   const sectionOptions = sortedGroups(groupOptions.filter(group => groupLevel(group) === enrollment.nivelAcademico && Number(groupLevel(group)) >= 7 && Number(groupLevel(group)) <= 12));
+  const transportCantons = catalogs.cantons.filter(row => asText(row.ProvinciaId) === enrollment.transporteProvinciaCodigo);
+  const transportDistricts = catalogs.districts.filter(row => asText(row.CantonId) === enrollment.transporteCantonCodigo);
+  const groupsForEarlyGrade = catalogs.groups.filter(group => groupLevel(group) === enrollment.nivelAcademico);
+  const groupsForEarlyGradeInYear = groupsForEarlyGrade.filter(group => asText(group.AnioLectivoId) === enrollment.anioLectivoId);
+  const earlySectionSource = groupsForEarlyGradeInYear.length ? groupsForEarlyGradeInYear : groupsForEarlyGrade;
+  const earlySectionNames = [...new Set(earlySectionSource.map(group => asText(group.Nombre).trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es", { numeric: true, sensitivity: "base" }));
+  if (enrollment.seccionTexto && !earlySectionNames.includes(enrollment.seccionTexto)) earlySectionNames.push(enrollment.seccionTexto);
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { void loadCatalogs(); }, []);
@@ -198,11 +231,12 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
         api.get("/academico/configuracion-correo-estudiante"),
         api.get("/estudiantes/catalogos-matricula/TIPO_IDENTIFICACION"),
         api.get("/estudiantes/catalogos-matricula/NACIONALIDAD"),
-        api.get("/estudiantes/catalogos-matricula/TIPO_ENCARGADO")
+        api.get("/estudiantes/catalogos-matricula/TIPO_ENCARGADO"),
+        api.get("/academico/catalogos-transporte/geografia")
       ]);
       if (!mounted.current) return;
-      const [years, groups, specialties, types, supports, routes, config, identificationTypes, nationalities, guardianTypes] = responses.map(r => r.data?.data);
-      setCatalogs({ years: years || [], groups: groups || [], specialties: specialties || [], types: types || [], supports: supports || [], routes: routes || [], identificationTypes: identificationTypes || [], nationalities: nationalities || [], guardianTypes: guardianTypes || [], domain: asText(config?.dominio || "@est.mep.go.cr") });
+      const [years, groups, specialties, types, supports, routes, config, identificationTypes, nationalities, guardianTypes, geography] = responses.map(r => r.data?.data);
+      setCatalogs({ years: years || [], groups: groups || [], specialties: specialties || [], types: types || [], supports: supports || [], routes: routes || [], identificationTypes: identificationTypes || [], nationalities: nationalities || [], guardianTypes: guardianTypes || [], provinces: geography?.provinces || [], cantons: geography?.cantons || [], districts: geography?.districts || [], domain: asText(config?.dominio || "@est.mep.go.cr") });
     } catch (cause) { if (mounted.current) setCatalogError(errorText(cause)); }
     finally { if (mounted.current) setCatalogLoading(false); }
   }
@@ -221,15 +255,39 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
   }
 
   function defaultYear() {
-    const active = catalogs.years.filter(row => asFlag(row.Activo));
-    return asText((active.find(row => asText(row.Nombre) === getCostaRicaIsoDate().slice(0, 4)) || active[0])?.AnioLectivoId);
+    const available = catalogs.years.filter(row => asFlag(row.Activo) || earlyEnrollmentOpen(row));
+    const latest = [...available].sort((a, b) => asText(b.FechaInicio).localeCompare(asText(a.FechaInicio)) || Number(b.AnioLectivoId) - Number(a.AnioLectivoId))[0];
+    return asText(latest?.AnioLectivoId);
   }
-  function applyYear(year: string, rows: RecordData[], student: StudentForm, contacts: GuardianForm[]) {
+  function applyYear(year: string, rows: RecordData[], student: StudentForm, contacts: GuardianForm[], anticipationRows = earlyEnrollmentRecords) {
     const active = teacherView
       ? rows.find(isActiveEnrollment) || rows[0]
       : rows.find(row => asText(row.AnioLectivoId) === year && isActiveEnrollment(row));
     const targetYear = teacherView ? asText(active?.AnioLectivoId) : year;
     const draft = enrollmentForm(active, targetYear, getCostaRicaIsoDate());
+    const latestTransportRequest = rows.find(row => asText(row.TransporteProvinciaCodigo));
+    if (!active && latestTransportRequest) {
+      const savedTransport = enrollmentForm(latestTransportRequest, targetYear, getCostaRicaIsoDate());
+      for (const key of [
+        "transporteNacionalidadEncargado", "transporteGeneroEncargado", "transporteProvinciaCodigo",
+        "transporteCantonCodigo", "transporteDistritoCodigo", "transportePoblado", "transporteDistanciaKm",
+        "transportePublicoAdecuado", "transporteCentroMasCercano", "transporteEspecialidadTecnica",
+        "transporteEspecialidadTecnicaNombre", "transporteMedios", "transporteCostoDiario"
+      ] as const) draft[key] = savedTransport[key] as never;
+    }
+    draft.solicitaBecaTransporte = active
+      ? active.SolicitaBecaTransporte == null ? student.becaTransporte : asFlag(active.SolicitaBecaTransporte)
+      : false;
+    const anticipation = !active ? anticipationRows.find(row => asText(row.AnioLectivoId) === targetYear && asText(row.Estado) === "PENDIENTE") : undefined;
+    if (!active || !draft.tipoMatricula) draft.tipoMatricula = asText(anticipation?.TipoMatricula) || defaultEnrollmentType(rows, targetYear, catalogs.types);
+    if (anticipation) {
+      draft.nivelAcademico = asText(anticipation.Grado) || draft.nivelAcademico;
+      draft.seccionTexto = asText(anticipation.Seccion) || draft.seccionTexto;
+      draft.especialidad = asText(anticipation.Especialidad) || draft.especialidad;
+      draft.especialidadId = asText(catalogs.specialties.find(specialty => normalizedCatalogValue(specialty.Descripcion) === normalizedCatalogValue(anticipation.Especialidad))?.EspecialidadId);
+      const matchingGroup = catalogs.groups.find(group => asText(group.AnioLectivoId) === targetYear && asFlag(group.Activo) && groupLevel(group) === draft.nivelAcademico && normalizedCatalogValue(group.Nombre) === normalizedCatalogValue(anticipation.Seccion));
+      if (matchingGroup) draft.grupoId = asText(matchingGroup.GrupoId);
+    }
     if (teacherView && active) {
       setCatalogs(current => ({
         ...current,
@@ -275,11 +333,20 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
     const principal = contacts.find(contact => contact.esPrincipal) || contacts[0];
     setSavedTeacherConsent({ encargado: principal?.aceptaWhatsApp ?? !!record.AutorizaWhatsAppEncargado, estudiante: esMayorParaWhatsApp(personal.fechaNacimiento, getCostaRicaIsoDate()) ? personal.aceptaWhatsAppEstudiante : null });
     setOpened(true); setShowSearchResults(false); setHistory([]); setHistoryReady(false); setConflictStudentId(null); setConflictEnrollmentId(null);
+    setEarlyEnrollmentRecords([]);
     setSuspensionOpen(false); setConductOpen(false); setConductContext(null); setConductRows([]);
     applyYear(defaultYear(), [], personal, contacts);
     try {
       const rows = await fetchHistory(record);
       setHistory(rows); setHistoryReady(true); applyYear(defaultYear(), rows, personal, contacts);
+      if (!teacherView) {
+        try {
+          const early = await api.get("/academico/matriculas-anticipadas");
+          const earlyRows = (early.data?.data || []).filter((row: RecordData) => Number(row.EstudianteId) === Number(record.EstudianteId));
+          setEarlyEnrollmentRecords(earlyRows);
+          applyYear(defaultYear(), rows, personal, contacts, earlyRows);
+        } catch { setEarlyEnrollmentRecords([]); }
+      }
     } catch (cause) { throw new Error(`La ficha está cargada, pero no se pudo consultar la matrícula. Reintentá la consulta antes de matricular. ${errorText(cause)}`); }
   }
   function openStudent(id: number) {
@@ -291,9 +358,10 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
     if (lock.current || !discardChanges()) return;
     const personal = studentForm(); const contacts = guardiansForm();
     setSelected(null); setForm(personal); setGuardians(contacts); setSavedStudent(fingerprint(personal, contacts));
+    setEarlyEnrollmentRecords([]);
     setOpened(true); setHistory([]); setHistoryReady(true); setError(""); setMessage(""); setConflictStudentId(null);
     setConductOpen(false); setConductContext(null); setSuspensionOpen(false);
-    applyYear(defaultYear(), [], personal, contacts);
+    applyYear(defaultYear(), [], personal, contacts, []);
   }
   async function search(page = 1, usePrevious = false) {
     const criteria = usePrevious ? lastSearch : { query: query.trim(), inactive: includeInactive };
@@ -329,7 +397,11 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
   }
   function changeGroup(id: string) {
     const group = catalogs.groups.find(row => asText(row.GrupoId) === id);
-    setEnrollment(prev => ({ ...prev, grupoId: id, nivelAcademico: groupLevel(group), seccionTexto: asText(group?.Nombre), especialidadId: "", especialidad: asText(group?.Especialidad) }));
+    setEnrollment(prev => ({ ...prev, grupoId: id, nivelAcademico: groupLevel(group), seccionTexto: asText(group?.Nombre), especialidadId: asText(group?.Especialidad) ? "" : prev.especialidadId, especialidad: asText(group?.Especialidad) || prev.especialidad }));
+  }
+  function changeEarlySection(section: string) {
+    const group = catalogs.groups.find(row => asText(row.AnioLectivoId) === enrollment.anioLectivoId && groupLevel(row) === enrollment.nivelAcademico && asText(row.Nombre) === section && asFlag(row.Activo));
+    setEnrollment(prev => ({ ...prev, seccionTexto: section, grupoId: asText(group?.GrupoId) }));
   }
   function editEnrollment(row: RecordData) {
     if (enrollmentDirty && !window.confirm("¿Descartar los cambios de matrícula y abrir este registro?")) return;
@@ -365,13 +437,36 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
     if (hasSecondGuardian && !phonePayload(secondGuardian.telefono)) { setError("El teléfono del encargado 2 es obligatorio cuando se registran sus datos."); return; }
     const personalError = studentError(form);
     if (personalError) { setError(personalError); return; }
+    if (withEnrollment && enrollment.solicitaBecaTransporte) {
+      const distance = Number(enrollment.transporteDistanciaKm);
+      const dailyCost = Number(enrollment.transporteCostoDiario);
+      const transportIncomplete = !enrollment.transporteNacionalidadEncargado.trim()
+        || !["Masculino", "Femenino"].includes(enrollment.transporteGeneroEncargado)
+        || !enrollment.transporteProvinciaCodigo || !enrollment.transporteCantonCodigo || !enrollment.transporteDistritoCodigo
+        || !enrollment.transporteDistanciaKm.trim() || !Number.isFinite(distance) || distance < 0
+        || !["true", "false"].includes(enrollment.transportePublicoAdecuado)
+        || !["true", "false"].includes(enrollment.transporteCentroMasCercano)
+        || !["true", "false"].includes(enrollment.transporteEspecialidadTecnica)
+        || enrollment.transporteEspecialidadTecnica === "true" && !enrollment.transporteEspecialidadTecnicaNombre.trim()
+        || enrollment.transporteMedios.length === 0
+        || !enrollment.transporteCostoDiario.trim() || !Number.isFinite(dailyCost) || dailyCost < 0;
+      if (transportIncomplete) {
+        setTransportDetailsCollapsed(false);
+        setError("Completá todos los datos obligatorios de la solicitud de Beca de Transporte.");
+        return;
+      }
+    }
     if (!validateFields(studentFieldsRef.current) || (withEnrollment && !validateFields(enrollmentFieldsRef.current))) return;
     if (withEnrollment) {
       if (catalogLoading || catalogError || !historyReady) { setError("Primero cargá los catálogos y el historial de matrícula."); return; }
       if (inactiveEnrollment) { setError("La matrícula está inactiva. Reactivala antes de editarla."); return; }
-      const problem = enrollmentError(derivedEnrollment, history, editingId, catalogs.groups, catalogs.years, catalogs.specialties);
-      if (problem) { setError(problem); return; }
-      if (isTransfer && !window.confirm(`¿Confirmás el traslado de ${edited?.GrupoNombre || edited?.GrupoId} a ${groupOptions.find(g => asText(g.GrupoId) === enrollment.grupoId)?.Nombre || enrollment.seccionTexto}? Se ejecutará el proceso existente de traslado de notas, seguimiento y asistencia.`)) return;
+      if (earlyEnrollment) {
+        if (history.some(row => asText(row.AnioLectivoId) === enrollment.anioLectivoId && isActiveEnrollment(row) && Number(row.MatriculaId) !== editingId)) { setError("El estudiante ya tiene una matrícula formal para ese año."); return; }
+      } else {
+        const problem = enrollmentError(derivedEnrollment, history, editingId, catalogs.groups, catalogs.years, catalogs.specialties);
+        if (problem) { setError(problem); return; }
+        if (isTransfer && !window.confirm(`¿Confirmás el traslado de ${edited?.GrupoNombre || edited?.GrupoId} a ${groupOptions.find(g => asText(g.GrupoId) === enrollment.grupoId)?.Nombre || enrollment.seccionTexto}? Se ejecutará el proceso existente de traslado de notas, seguimiento y asistencia.`)) return;
+      }
     }
     await run(withEnrollment ? "Guardando estudiante y matrícula…" : "Guardando datos…", async () => {
       const normalizedStudent = { ...form, autorizaWhatsAppEncargado: permisoEncargados,
@@ -383,8 +478,12 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
         // Refrescar antes de escribir para detectar matrículas creadas en otra ventana.
         if (withEnrollment && current) {
           const latest = await fetchHistory(current); setHistory(latest);
-          const problem = enrollmentError(derivedEnrollment, latest, editingId, catalogs.groups, catalogs.years, catalogs.specialties);
-          if (problem) throw new Error(problem);
+          if (earlyEnrollment) {
+            if (latest.some(row => asText(row.AnioLectivoId) === enrollment.anioLectivoId && isActiveEnrollment(row) && Number(row.MatriculaId) !== editingId)) throw new Error("El estudiante ya tiene una matrícula formal para ese año.");
+          } else {
+            const problem = enrollmentError(derivedEnrollment, latest, editingId, catalogs.groups, catalogs.years, catalogs.specialties);
+            if (problem) throw new Error(problem);
+          }
           if (editingId && !latest.some(row => Number(row.MatriculaId) === editingId && isActiveEnrollment(row))) throw new Error("La matrícula cambió o está inactiva. Actualizá el historial antes de continuar.");
         }
         await saveCombined<RecordData>({
@@ -406,6 +505,10 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
             const response = editingId ? await api.put(`/academico/matriculas/${editingId}`, payload) : await api.post("/academico/matriculas", payload);
             const newId = Number(response.data?.data?.MatriculaId || editingId);
             if (!newId) throw new Error("El servicio no devolvió la matrícula. Actualizá el historial antes de reintentar.");
+            try {
+              const early = await api.get("/academico/matriculas-anticipadas");
+              setEarlyEnrollmentRecords((early.data?.data || []).filter((row: RecordData) => Number(row.EstudianteId) === id));
+            } catch { /* The regular enrollment succeeded; a refresh of the anticipation note is optional. */ }
             // Registrar el éxito antes del GET de actualización (que también puede fallar).
             setEditingId(newId); setSavedEnrollment(JSON.stringify(enrollment)); setPartialSave(false); setConflictEnrollmentId(null);
           }
@@ -417,7 +520,7 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
         }
         throw cause;
       }
-      setMessage(withEnrollment ? "Datos y matrícula guardados correctamente. Ya podés abrir la boleta." : "Datos del estudiante guardados correctamente.");
+      setMessage(withEnrollment ? earlyEnrollment ? "Datos y matrícula anticipada guardados como matrícula normal. Ya podés imprimir y gestionar sus documentos." : "Datos y matrícula guardados correctamente. Ya podés abrir la boleta." : "Datos del estudiante guardados correctamente.");
       setPartialSave(false);
       if (withEnrollment && current) {
         try {
@@ -670,9 +773,7 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
             <Field label="Correo"><input type="email" value={form.correo} placeholder={form.identificacion ? `${form.identificacion}${catalogs.domain}` : "Se genera al guardar"} onChange={e => changeStudent("correo", e.target.value)} /></Field>
             <Field label="Fotografía"><div className="em-photo-actions"><input type="file" ref={photoRef} accept="image/*" onChange={e => void uploadPhoto(e.target.files?.[0])} />{form.fotoUrl && <button type="button" onClick={() => changeStudent("fotoUrl", "")}>Quitar foto</button>}</div></Field>
             <Check label="Acepta WhatsApp" help="Desde los 18 años, el estudiante decide si desea recibir mensajes. La autorización del encargado se controla por separado." checked={esMayor && aceptaWhatsAppAlumno(form.aceptaWhatsAppEstudiante)} disabled={!esMayor} onChange={value => changeStudent("aceptaWhatsAppEstudiante", value)} />
-            <Check label="Repitente" checked={form.repitente} onChange={v => changeStudent("repitente", v)} />
             <Check label="Refugiado" checked={form.refugiado} onChange={v => changeStudent("refugiado", v)} />
-            <Check label="Beca de Transporte" checked={form.becaTransporte} onChange={v => changeStudent("becaTransporte", v)} />
           <section className="em-supports"><div className="em-section-title"><h3>Apoyos y salud</h3><div className="em-support-toggles"><Check label="Tiene adecuación" checked={form.tieneAdecuacion} onChange={value => changeStudent("tieneAdecuacion", value)} /><Check label="Tiene discapacidad" checked={asFlag(form.discapacidad)} onChange={value => changeStudent("discapacidad", value ? "Sí" : "No")} /></div></div>
             <div className="em-support-row em-grid">
               {form.tieneAdecuacion && <Field label="Tipo de adecuación *"><select value={form.adecuacion} required onChange={e => changeStudent("adecuacion", e.target.value)}><option value="">Seleccione</option>{form.adecuacion && !catalogs.supports.some(s => s.Descripcion === form.adecuacion) && <option>{form.adecuacion}</option>}{catalogs.supports.filter(s => validAdecuacion(s.Descripcion) && (asFlag(s.Activo) || s.Descripcion === form.adecuacion)).map(s => <option key={s.TipoAdecuacionId} disabled={!asFlag(s.Activo)}>{s.Descripcion}</option>)}</select></Field>}
@@ -721,16 +822,49 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
         <fieldset disabled={teacherView || !!busy || inactive || catalogLoading || !!catalogError || !historyReady} ref={enrollmentFieldsRef} title={teacherView ? "Para modificar la matrícula, diríjase a la Dirección." : undefined}>
 
           {inactiveEnrollment && <div className="em-notice em-warning">Esta matrícula está inactiva. Podés reactivarla desde el historial si no existe otra activa en el año.</div>}
-          {!yearActive && enrollment.anioLectivoId && <div className="em-notice em-warning">El año seleccionado está inactivo. Su matrícula se conserva para consulta.</div>}
-          {!groupOptions.some(g => asFlag(g.Activo)) && <div className="em-notice em-warning">No hay grupos activos para este año. Configuralos en Administrativo; podés guardar los datos del estudiante mientras tanto.</div>}
-          <fieldset disabled={inactiveEnrollment || !yearActive}>
+          {earlyEnrollment && <div className="em-notice em-warning">Matrícula de {asText(selectedYear?.Nombre)} habilitada hasta {asText(selectedYear?.FechaFinMatriculaAnticipada).slice(0, 10)}. Al guardarla queda registrada como una matrícula normal y sus documentos quedan disponibles. Grado, sección y especialidad son opcionales.</div>}
+          {earlyEnrollment && existingEarlyEnrollment && <div className="em-notice em-warning">Este estudiante tiene una solicitud de matrícula anticipada para {asText(selectedYear?.Nombre)}{existingEarlyEnrollment.Grado ? ` · ${existingEarlyEnrollment.Grado}` : ""}{existingEarlyEnrollment.Seccion ? ` · sección ${existingEarlyEnrollment.Seccion}` : ""}. Al guardar, se registrará en el historial normal de matrícula.</div>}
+          {!yearActive && !earlyEnrollment && enrollment.anioLectivoId && <div className="em-notice em-warning">El año seleccionado está inactivo. Su matrícula se conserva para consulta.</div>}
+          {!earlyEnrollment && yearActive && !groupOptions.some(g => asFlag(g.Activo)) && <div className="em-notice em-warning">No hay grupos activos para este año. Configuralos en Administrativo; podés guardar los datos del estudiante mientras tanto.</div>}
+          <fieldset disabled={inactiveEnrollment || (!yearActive && !earlyEnrollment)}>
             <div className="em-grid em-enrollment-row">
-              <Field label="Año lectivo *"><CatalogSelect value={enrollment.anioLectivoId} rows={catalogs.years} idKey="AnioLectivoId" textKey="Nombre" currentLabel={edited?.AnioNombre} required onChange={changeYear} /></Field>
-              <Field label="Tipo de matrícula"><input list="em-enrollment-types" value={enrollment.tipoMatricula} onChange={e => changeEnrollment("tipoMatricula", e.target.value)} placeholder="Regular CTP, Plan Nacional u otro" /><datalist id="em-enrollment-types"><option value={`Regular CTP ${catalogs.years.find(y => asText(y.AnioLectivoId) === enrollment.anioLectivoId)?.Nombre || ""}`} /><option value={`Plan Nacional ${catalogs.years.find(y => asText(y.AnioLectivoId) === enrollment.anioLectivoId)?.Nombre || ""}`} /></datalist></Field>
-              {enrollmentInput("fechaMatricula", "Fecha de matrícula", "date")}<Field label="Nivel académico *"><select value={enrollment.grupoId ? groupLevel(groupOptions.find(g => asText(g.GrupoId) === enrollment.grupoId)) : ""} onChange={e => { const candidate=groupOptions.find(g => groupLevel(g)===e.target.value && asText(g.AnioLectivoId)===enrollment.anioLectivoId); setEnrollment(prev=>({...prev,grupoId:candidate?asText(candidate.GrupoId):"",nivelAcademico:e.target.value,seccionTexto:""})); }}><option value="">Seleccione</option>{[7,8,9,10,11,12].map(n=><option key={n} value={n}>{levelName(String(n))}</option>)}</select></Field><Field label="Grupo / sección *"><CatalogSelect value={enrollment.grupoId} rows={sortedGroups(groupOptions.filter(g=>groupLevel(g)===groupLevel(groupOptions.find(x=>asText(x.GrupoId)===enrollment.grupoId)) || !enrollment.grupoId))} idKey="GrupoId" textKey="Nombre" currentLabel={edited?.GrupoNombre} required onChange={changeGroup} /></Field>
-              <Field label="Especialidad (opcional)"><CatalogSelect value={enrollment.especialidadId} rows={catalogs.specialties} idKey="EspecialidadId" placeholder="Sin especialidad del catálogo" currentLabel={enrollment.especialidad} onChange={id => setEnrollment(prev => ({ ...prev, especialidadId: id, especialidad: asText(catalogs.specialties.find(s => asText(s.EspecialidadId) === id)?.Descripcion) }))} /></Field>
-
-              <Field label="Observaciones"><textarea rows={1} value={enrollment.observacion} onChange={e => changeEnrollment("observacion", e.target.value)} /></Field>
+              <Field label="Año lectivo *"><CatalogSelect value={enrollment.anioLectivoId} rows={selectableYears} idKey="AnioLectivoId" textKey="Nombre" currentLabel={edited?.AnioNombre} required allowInactive onChange={changeYear} /></Field>
+              {earlyEnrollment ? <>
+                <Field label="Fecha de matrícula"><input type="date" value={editingId ? enrollment.fechaMatricula : getCostaRicaIsoDate()} disabled /></Field>
+                <Field label="Tipo de matrícula *"><CatalogSelect value={enrollment.tipoMatricula} rows={catalogs.types} idKey="Descripcion" textKey="Descripcion" currentLabel={enrollment.tipoMatricula} inactiveLabel="" required onChange={value => changeEnrollment("tipoMatricula", value)} /></Field>
+                <Field label="Grado (opcional)"><select disabled={!!existingEarlyEnrollment} value={enrollment.nivelAcademico} onChange={e => setEnrollment(prev => ({ ...prev, nivelAcademico: e.target.value, seccionTexto: "", grupoId: "", esRepitente: Number(e.target.value) === priorEnrollmentLevel ? prev.esRepitente : false }))}><option value="">Sin especificar</option>{[7,8,9,10,11,12].map(n=><option key={n} value={n}>{levelName(String(n))}</option>)}</select></Field>
+                <Field label="Sección (opcional)"><select disabled={!!existingEarlyEnrollment} value={enrollment.seccionTexto} onChange={e => changeEarlySection(e.target.value)}><option value="">Sin especificar</option>{earlySectionNames.map(section=><option key={section} value={section}>{section}</option>)}</select></Field>
+                <Field label="Especialidad (opcional)"><CatalogSelect value={enrollment.especialidadId} rows={catalogs.specialties} idKey="EspecialidadId" placeholder="Sin especificar" currentLabel={enrollment.especialidad} inactiveLabel="" onChange={id => setEnrollment(prev => ({ ...prev, especialidadId: id, especialidad: asText(catalogs.specialties.find(s => asText(s.EspecialidadId) === id)?.Descripcion) }))} /></Field>
+                <Field label="Observaciones"><textarea disabled={!!existingEarlyEnrollment} rows={1} value={enrollment.observacion} onChange={e => changeEnrollment("observacion", e.target.value)} /></Field>
+              </> : <>
+                <Field label="Tipo de matrícula *"><CatalogSelect value={enrollment.tipoMatricula} rows={catalogs.types} idKey="Descripcion" textKey="Descripcion" currentLabel={edited?.TipoMatricula || enrollment.tipoMatricula} inactiveLabel="" required onChange={value => changeEnrollment("tipoMatricula", value)} /></Field>
+                <Field label="Fecha de matrícula"><input type="date" value={editingId ? enrollment.fechaMatricula : getCostaRicaIsoDate()} disabled /></Field><Field label="Nivel académico *"><select value={enrollment.grupoId ? groupLevel(groupOptions.find(g => asText(g.GrupoId) === enrollment.grupoId)) : enrollment.nivelAcademico} onChange={e => { const candidate=groupOptions.find(g => groupLevel(g)===e.target.value && asText(g.AnioLectivoId)===enrollment.anioLectivoId); setEnrollment(prev=>({...prev,grupoId:candidate?asText(candidate.GrupoId):"",nivelAcademico:e.target.value,seccionTexto:"",esRepitente:Number(e.target.value)===priorEnrollmentLevel?prev.esRepitente:false})); }}><option value="">Seleccione</option>{[7,8,9,10,11,12].map(n=><option key={n} value={n}>{levelName(String(n))}</option>)}</select></Field><Field label="Grupo / sección *"><CatalogSelect value={enrollment.grupoId} rows={sortedGroups(groupOptions.filter(g=>!enrollment.nivelAcademico || groupLevel(g)===enrollment.nivelAcademico || asText(g.GrupoId)===enrollment.grupoId))} idKey="GrupoId" textKey="Nombre" currentLabel={edited?.GrupoNombre} required onChange={changeGroup} /></Field>
+                <Field label="Especialidad (opcional)"><CatalogSelect value={enrollment.especialidadId} rows={catalogs.specialties} idKey="EspecialidadId" placeholder="Sin especialidad del catálogo" currentLabel={enrollment.especialidad} onChange={id => setEnrollment(prev => ({ ...prev, especialidadId: id, especialidad: asText(catalogs.specialties.find(s => asText(s.EspecialidadId) === id)?.Descripcion) }))} /></Field>
+                <Field label="Observaciones"><textarea rows={1} value={enrollment.observacion} onChange={e => changeEnrollment("observacion", e.target.value)} /></Field>
+              </>}
+              {requiresRepitente && <div className="em-repitente-row em-wide"><Check label={`Marcar como repitente para ${asText(selectedYear?.Nombre) || "este año"}`} checked={enrollment.esRepitente} onChange={value => changeEnrollment("esRepitente", value)} />{enrollment.esRepitente && <span className="em-repitente-hint">El estudiante repetirá el mismo nivel cursado el año anterior. Esta marca se guarda en su matrícula.</span>}</div>}
+            </div>
+            <div className="em-transport-request em-wide">
+              <div className="em-transport-request-toolbar">
+                <Check label="Beca de Transporte para este año lectivo" help="Al marcarla, se solicitarán los datos necesarios para completar el formulario TE-01." checked={enrollment.solicitaBecaTransporte} onChange={value => { changeEnrollment("solicitaBecaTransporte", value); if (value) setTransportDetailsCollapsed(false); }} />
+                {enrollment.solicitaBecaTransporte && <span className="em-transport-request-hint" title="Completá la solicitud de transporte. Los datos quedan guardados con esta matrícula y podés editarlos mientras el año lectivo permita gestiones.">Completá la solicitud de transporte. Los datos quedan guardados con esta matrícula y podés editarlos mientras el año lectivo permita gestiones.</span>}
+                {enrollment.solicitaBecaTransporte && <button type="button" className="em-transport-collapse" aria-expanded={!transportDetailsCollapsed} onClick={() => setTransportDetailsCollapsed(value => !value)}>{transportDetailsCollapsed ? "Mostrar datos" : "Minimizar"}</button>}
+              </div>
+              {enrollment.solicitaBecaTransporte && !transportDetailsCollapsed && <div className="em-grid em-transport-grid">
+                <Field label="Nacionalidad del encargado *"><CatalogSelect value={enrollment.transporteNacionalidadEncargado} rows={catalogs.nationalities} idKey="Descripcion" currentLabel={enrollment.transporteNacionalidadEncargado} required onChange={value => changeEnrollment("transporteNacionalidadEncargado", value)} /></Field>
+                <Field label="Género del encargado *"><select required value={enrollment.transporteGeneroEncargado} onChange={e => changeEnrollment("transporteGeneroEncargado", e.target.value)}><option value="">Seleccione</option><option value="Masculino">Masculino</option><option value="Femenino">Femenino</option></select></Field>
+                <Field label="Provincia *"><select required value={enrollment.transporteProvinciaCodigo} onChange={e => setEnrollment(prev => ({ ...prev, transporteProvinciaCodigo: e.target.value, transporteCantonCodigo: "", transporteDistritoCodigo: "" }))}><option value="">Seleccione</option>{catalogs.provinces.map(row => <option key={row.Codigo} value={row.Codigo}>{row.Nombre}</option>)}</select></Field>
+                <Field label="Cantón *"><select required disabled={!enrollment.transporteProvinciaCodigo} value={enrollment.transporteCantonCodigo} onChange={e => setEnrollment(prev => ({ ...prev, transporteCantonCodigo: e.target.value, transporteDistritoCodigo: "" }))}><option value="">Seleccione</option>{transportCantons.map(row => <option key={row.Codigo} value={row.Codigo}>{row.Nombre}</option>)}</select></Field>
+                <Field label="Distrito *"><select required disabled={!enrollment.transporteCantonCodigo} value={enrollment.transporteDistritoCodigo} onChange={e => changeEnrollment("transporteDistritoCodigo", e.target.value)}><option value="">Seleccione</option>{transportDistricts.map(row => <option key={row.Codigo} value={row.Codigo}>{row.Nombre}</option>)}</select></Field>
+                <Field label="Poblado (opcional)"><input value={enrollment.transportePoblado} onChange={e => changeEnrollment("transportePoblado", e.target.value)} /></Field>
+                <Field label="Distancia al centro educativo (km) *"><input type="number" min="0" step="0.01" required value={enrollment.transporteDistanciaKm} onChange={e => changeEnrollment("transporteDistanciaKm", e.target.value)} /></Field>
+                <Field label="¿Hay transporte público adecuado al horario? *"><select required value={enrollment.transportePublicoAdecuado} onChange={e => changeEnrollment("transportePublicoAdecuado", e.target.value)}><option value="">Seleccione</option><option value="true">Sí</option><option value="false">No</option></select></Field>
+                <Field label="¿Hay otro centro educativo más cercano? *"><select required value={enrollment.transporteCentroMasCercano} onChange={e => changeEnrollment("transporteCentroMasCercano", e.target.value)}><option value="">Seleccione</option><option value="true">Sí</option><option value="false">No</option></select></Field>
+                <Field label="¿Está matriculado en una especialidad técnica? *"><select required value={enrollment.transporteEspecialidadTecnica} onChange={e => changeEnrollment("transporteEspecialidadTecnica", e.target.value)}><option value="">Seleccione</option><option value="true">Sí</option><option value="false">No</option></select></Field>
+                {enrollment.transporteEspecialidadTecnica === "true" && <Field label="¿Cuál especialidad técnica? *"><input required value={enrollment.transporteEspecialidadTecnicaNombre} onChange={e => changeEnrollment("transporteEspecialidadTecnicaNombre", e.target.value)} /></Field>}
+                <Field className="em-wide" label="Medio(s) de transporte requerido(s) *"><div className="em-transport-modes">{transportModeOptions.map(option => <Check key={option.code} label={option.label} checked={enrollment.transporteMedios.includes(option.code)} onChange={checked => setEnrollment(prev => ({ ...prev, transporteMedios: checked ? [...new Set([...prev.transporteMedios, option.code])] : prev.transporteMedios.filter(code => code !== option.code) }))} />)}</div></Field>
+                <Field label="Costo diario estimado (CRC) *"><input type="number" min="0" step="0.01" required value={enrollment.transporteCostoDiario} onChange={e => changeEnrollment("transporteCostoDiario", e.target.value)} /></Field>
+              </div>}
             </div>
           </fieldset>
         </fieldset>
@@ -738,7 +872,12 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
 
       </section>
       </div>
-      {teacherView ? <div className="em-savebar"><div className="em-panel-footer"><div className="em-actions"><button type="button" className="em-primary" disabled={!teacherConsentDirty || !!busy || inactive} onClick={() => void saveTeacherWhatsAppConsent()}>Guardar autorización WhatsApp</button><button type="button" className="em-button" disabled={!teacherAuthorizationMatriculaId || !teacherConsentAccepted || !!busy} onClick={() => void printTeacherWhatsAppAuthorization()} title={!teacherAuthorizationMatriculaId ? "El estudiante debe tener una matrícula registrada." : !teacherConsentAccepted ? "Marcá una autorización de WhatsApp para habilitar la impresión." : teacherConsentDirty ? "Al imprimir se guardarán primero los cambios de WhatsApp. Se mostrará únicamente esta autorización." : "Imprimir únicamente la autorización de WhatsApp."}>Imprimir autorización de WhatsApp</button><span className="em-button-tooltip is-disabled" title="El envío del mensaje de bienvenida debe realizarlo un usuario con rol administrativo."><button type="button" className="em-button" disabled title="El envío del mensaje de bienvenida debe realizarlo un usuario con rol administrativo.">Enviar Mjs WA y Correo</button></span></div></div></div> : <div className="em-savebar"><div className="em-panel-footer"><div className="em-actions"><button title={enrollmentDirty ? "Se guardarán los datos del estudiante y los cambios de matrícula." : "Se guardarán los datos del estudiante. Para matricular o actualizar la matrícula, modificá sus datos académicos."} className="em-primary" disabled={!!busy || inactive} onClick={() => void save(enrollmentDirty)}>{partialSave ? "Reintentar matrícula" : isTransfer ? "Guardar y trasladar" : enrollmentDirty ? "Guardar estudiante y matrícula" : "Guardar datos del estudiante"}</button>{editingId && <><a className="em-button" href={`/boletas/matricula/${editingId}`} target="_blank" rel="noopener noreferrer">Imprimir Boletas</a><span className={`em-button-tooltip ${!puedeEnviarBoletaCorreo || !!busy ? "is-disabled" : ""}`} title={motivoEnvioBoletaCorreo}><button type="button" className="em-button" disabled={!puedeEnviarBoletaCorreo || !!busy} title={motivoEnvioBoletaCorreo} onClick={() => void sendBoletaMatriculaEmail()}>{busy.includes("Enviando boleta") ? "Enviando…" : "Enviar por correo Boletas"}</button></span><span className={`em-button-tooltip ${!puedeEnviarBienvenida || !!busy ? "is-disabled" : ""}`} title={motivoEnvioBienvenida}><button type="button" className="em-button" disabled={!puedeEnviarBienvenida || !!busy} title={motivoEnvioBienvenida} onClick={() => void sendWelcomeMessage()}>{busy.includes("mensaje de bienvenida") ? "Enviando…" : "Enviar Mjs WA y Correo"}</button></span></>}</div></div></div>}
+      {teacherView ? <div className="em-savebar"><div className="em-panel-footer"><div className="em-actions"><button type="button" className="em-primary" disabled={!teacherConsentDirty || !!busy || inactive} onClick={() => void saveTeacherWhatsAppConsent()}>Guardar autorización WhatsApp</button><button type="button" className="em-button" disabled={!teacherAuthorizationMatriculaId || !teacherConsentAccepted || !!busy} onClick={() => void printTeacherWhatsAppAuthorization()} title={!teacherAuthorizationMatriculaId ? "El estudiante debe tener una matrícula registrada." : !teacherConsentAccepted ? "Marcá una autorización de WhatsApp para habilitar la impresión." : teacherConsentDirty ? "Al imprimir se guardarán primero los cambios de WhatsApp. Se mostrará únicamente esta autorización." : "Imprimir únicamente la autorización de WhatsApp."}>Imprimir autorización de WhatsApp</button><span className="em-button-tooltip is-disabled" title="El envío del mensaje de bienvenida debe realizarlo un usuario con rol administrativo."><button type="button" className="em-button" disabled title="El envío del mensaje de bienvenida debe realizarlo un usuario con rol administrativo.">Enviar Mjs WA y Correo</button></span></div></div></div> : <div className="em-savebar"><div className="em-panel-footer"><div className="em-actions">
+        {earlyEnrollment && !editingId ? <>
+          <button type="button" className="em-primary" disabled={!!busy || inactive} onClick={() => void save(true)}>Registrar matrícula</button>
+          <button type="button" className="em-button" disabled={!!busy || inactive} onClick={() => void save(false)}>Guardar solo datos del estudiante</button>
+        </> : <button title={enrollmentDirty ? "Se guardarán los datos del estudiante y los cambios de matrícula." : "Se guardarán los datos del estudiante. Para matricular o actualizar la matrícula, modificá sus datos académicos."} className="em-primary" disabled={!!busy || inactive} onClick={() => void save(enrollmentDirty)}>{partialSave ? "Reintentar matrícula" : isTransfer ? "Guardar y trasladar" : enrollmentDirty ? "Guardar estudiante y matrícula" : "Guardar datos del estudiante"}</button>}
+        {editingId && <><a className="em-button" href={`/boletas/matricula/${editingId}`} target="_blank" rel="noopener noreferrer">Imprimir Boletas</a><span className={`em-button-tooltip ${!puedeEnviarBoletaCorreo || !!busy ? "is-disabled" : ""}`} title={motivoEnvioBoletaCorreo}><button type="button" className="em-button" disabled={!puedeEnviarBoletaCorreo || !!busy} title={motivoEnvioBoletaCorreo} onClick={() => void sendBoletaMatriculaEmail()}>{busy.includes("Enviando boleta") ? "Enviando…" : "Enviar por correo Boletas"}</button></span><span className={`em-button-tooltip ${!puedeEnviarBienvenida || !!busy ? "is-disabled" : ""}`} title={motivoEnvioBienvenida}><button type="button" className="em-button" disabled={!puedeEnviarBienvenida || !!busy} title={motivoEnvioBienvenida} onClick={() => void sendWelcomeMessage()}>{busy.includes("mensaje de bienvenida") ? "Enviando…" : "Enviar Mjs WA y Correo"}</button></span></>}</div></div></div>}
       <div className="em-secondary-tools">
       <details className="em-history"><summary>Historial completo de matrícula</summary><div className="em-section-title em-spread"><div><h2>Historial de matrícula</h2><p>Consultá cada año sin duplicar el expediente.</p></div><div className="em-actions"><Check label="Mostrar inactivas" checked={showInactiveHistory} onChange={setShowInactiveHistory} /><button disabled={!!busy || !selected} onClick={() => void refreshHistory()}>Actualizar historial</button></div></div>
         <div className="em-table-wrap"><table><thead><tr><th>Año</th><th>Grupo / sección</th><th>Tipo y especialidad</th><th>Fecha</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>{history.filter(row => showInactiveHistory || isActiveEnrollment(row)).map(row => <tr key={row.MatriculaId}><td>{row.AnioNombre}</td><td>{row.GrupoNombre}</td><td>{row.TipoMatricula || "—"}<small>{row.EspecialidadDescripcion || row.Especialidad}</small></td><td>{asDate(row.FechaMatricula) || "—"}</td><td><span className="em-badge">{row.Estado}</span></td><td><div className="em-actions">{teacherView ? <button disabled={!!busy} onClick={() => { editEnrollment(row); document.querySelector(".em-enrollment")?.scrollIntoView({behavior:"smooth"}); }}>Ver registro</button> : <><button disabled={!!busy} onClick={() => { if (editEnrollment(row)) document.querySelector(".em-enrollment")?.scrollIntoView({behavior:"smooth"}); }}>{isActiveEnrollment(row) ? "Editar / trasladar" : "Ver registro"}</button><a href={`/boletas/matricula/${row.MatriculaId}`} target="_blank" rel="noopener noreferrer">Boleta ↗</a><button disabled={!!busy || inactive} onClick={() => void changeEnrollmentStatus(row)}>{isActiveEnrollment(row) ? "Inactivar" : "Reactivar"}</button></>}</div></td></tr>)}</tbody></table>{!history.filter(row => showInactiveHistory || isActiveEnrollment(row)).length && <p className="em-empty">{historyReady ? "No hay matrículas para mostrar con este filtro." : "Historial pendiente de consulta."}</p>}</div>

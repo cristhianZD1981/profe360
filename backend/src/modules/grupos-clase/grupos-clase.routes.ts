@@ -194,14 +194,20 @@ async function validatePayload(params: {
       FROM dbo.Usuario u
       INNER JOIN STRING_SPLIT(@usuarioIds, N',') s
         ON TRY_CONVERT(int, s.value) = u.UsuarioId
-      WHERE u.InstitucionId = @institucionId
-        AND u.Activo = 1
+      WHERE u.Activo = 1
+        AND EXISTS (
+          SELECT 1 FROM dbo.UsuarioInstitucion ui
+          WHERE ui.UsuarioId = u.UsuarioId AND ui.InstitucionId = @institucionId AND ui.Activo = 1
+        )
         AND EXISTS (
           SELECT 1
-          FROM dbo.UsuarioRol ur
+          FROM dbo.UsuarioInstitucion ui
+          INNER JOIN dbo.UsuarioInstitucionRol ur ON ur.UsuarioInstitucionId = ui.UsuarioInstitucionId
           INNER JOIN dbo.Rol r ON r.RolId = ur.RolId
-          WHERE ur.UsuarioId = u.UsuarioId
+          WHERE ui.UsuarioId = u.UsuarioId
             AND ur.Activo = 1
+            AND ui.InstitucionId = @institucionId
+            AND ui.Activo = 1
             AND r.Nombre IN (N'PROFESOR', N'PROFESOR_GUIA')
         );
 
@@ -423,14 +429,20 @@ router.get("/catalogos", async (req, res) => {
           u.PrimerApellido,
           u.SegundoApellido
         FROM dbo.Usuario u
-        WHERE u.InstitucionId = @institucionId
-          AND u.Activo = 1
+        WHERE u.Activo = 1
+          AND EXISTS (
+            SELECT 1 FROM dbo.UsuarioInstitucion ui
+            WHERE ui.UsuarioId = u.UsuarioId AND ui.InstitucionId = @institucionId AND ui.Activo = 1
+          )
           AND EXISTS (
             SELECT 1
-            FROM dbo.UsuarioRol ur
+            FROM dbo.UsuarioInstitucion ui
+            INNER JOIN dbo.UsuarioInstitucionRol ur ON ur.UsuarioInstitucionId = ui.UsuarioInstitucionId
             INNER JOIN dbo.Rol r ON r.RolId = ur.RolId
-            WHERE ur.UsuarioId = u.UsuarioId
+            WHERE ui.UsuarioId = u.UsuarioId
               AND ur.Activo = 1
+              AND ui.InstitucionId = @institucionId
+              AND ui.Activo = 1
               AND r.Nombre IN (N'PROFESOR', N'PROFESOR_GUIA')
           )
         ORDER BY u.PrimerApellido, u.SegundoApellido, u.Nombre;

@@ -200,6 +200,21 @@ function getApoyoAdecuacionLabel(value?: string | null) {
   return String(value || "").trim();
 }
 
+function getApoyoEducativoTipoHue(value?: string | null) {
+  const normalized = normalizeAdecuacionText(value);
+  if (normalized.includes("organizativ")) return "168";
+  if (normalized.includes("material") || normalized.includes("tecnologic")) return "34";
+  if (normalized.includes("metodolog")) return "215";
+  if (normalized.includes("evaluacion")) return "330";
+
+  let hash = 2166136261;
+  for (let index = 0; index < normalized.length; index += 1) {
+    hash ^= normalized.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return String((hash >>> 0) % 360);
+}
+
 function normalizarMesPlaneamiento(value?: string | null) {
   return String(value || "")
     .normalize("NFD")
@@ -608,6 +623,8 @@ export default function GestionProfePage() {
   const [apoyoEducativoEstudiantes, setApoyoEducativoEstudiantes] = useState<ApoyoEducativoResumenItem[]>([]);
   const [apoyoEducativoCatalogo, setApoyoEducativoCatalogo] = useState<ApoyoEducativoCatalogoItem[]>([]);
   const [apoyoEducativoInformes, setApoyoEducativoInformes] = useState<ApoyoEducativoInformeItem[]>([]);
+  const [apoyoEducativoInformesUltimaGeneracion, setApoyoEducativoInformesUltimaGeneracion] = useState<ApoyoEducativoInformeItem[]>([]);
+  const [downloadingApoyoEducativoLote, setDownloadingApoyoEducativoLote] = useState(false);
   const [apoyoEducativoPlantilla, setApoyoEducativoPlantilla] = useState<File | null>(null);
   const [apoyoEducativoResumenSearch, setApoyoEducativoResumenSearch] = useState("");
   const [apoyoEducativoResumenGrupoId, setApoyoEducativoResumenGrupoId] = useState("");
@@ -4401,6 +4418,9 @@ function registrarPrimeraSeleccionAsistencia(estudianteId: number) {
       formData.append("plantilla", apoyoEducativoPlantilla);
       const response = await api.post("/gestion-profe/apoyos-educativos/generar", formData);
       const data = response.data?.data || response.data || {};
+      setApoyoEducativoInformesUltimaGeneracion(
+        Array.isArray(data.informes) ? data.informes.filter((item: any) => Number(item?.ApoyoEducativoEstudianteId) > 0) : []
+      );
       setMessage(
         response.data?.message
         || `Apoyo educativo generado para ${data.totalEstudiantes || apoyoEducativoEstudianteIdsSeleccionados.length} estudiante(s)`
@@ -4441,6 +4461,35 @@ function registrarPrimeraSeleccionAsistencia(estudianteId: number) {
     }
   }
 
+  async function handleDescargarLoteApoyoEducativo() {
+    const informeIds = apoyoEducativoInformesUltimaGeneracion
+      .map((item) => Number(item.ApoyoEducativoEstudianteId))
+      .filter((id) => Number.isFinite(id) && id > 0);
+    if (!informeIds.length) return;
+
+    setDownloadingApoyoEducativoLote(true);
+    setErrorMessage("");
+    try {
+      const response = await api.post("/gestion-profe/apoyos-educativos/informes/lote/word", { informeIds }, {
+        params: { _: Date.now() },
+        responseType: "blob"
+      });
+      const url = URL.createObjectURL(response.data);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "apoyos-educativos-lote.docx";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (error: any) {
+      console.error("Error descargando el lote de informes educativos:", error);
+      setErrorMessage(error?.response?.data?.message || "No se pudo preparar el lote para imprimir");
+    } finally {
+      setDownloadingApoyoEducativoLote(false);
+    }
+  }
+
   async function handleEliminarInformeApoyoEducativo(informeId: number) {
     const confirmado = window.confirm("¿Deseás eliminar este informe educativo generado?");
     if (!confirmado) return;
@@ -4451,6 +4500,7 @@ function registrarPrimeraSeleccionAsistencia(estudianteId: number) {
         params: { _: Date.now() }
       });
       setApoyoEducativoInformes((prev) => prev.filter((item) => Number(item.ApoyoEducativoEstudianteId) !== Number(informeId)));
+      setApoyoEducativoInformesUltimaGeneracion((prev) => prev.filter((item) => Number(item.ApoyoEducativoEstudianteId) !== Number(informeId)));
       setMessage("Informe educativo eliminado correctamente");
     } catch (error: any) {
       console.error("Error eliminando informe educativo:", error);
@@ -9345,6 +9395,28 @@ function registrarPrimeraSeleccionAsistencia(estudianteId: number) {
             </div>
           )}
 
+          {apoyoEducativoInformesUltimaGeneracion.length > 0 && (
+            <div style={{ marginTop: "16px", padding: "14px", borderRadius: "14px", border: "1px solid rgba(45, 212, 191, 0.5)", background: "rgba(20, 184, 166, 0.10)", color: "#e5eefb", display: "grid", gap: "10px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", flexWrap: "wrap", alignItems: "center" }}>
+                <div>
+                  <strong style={{ color: "#5eead4" }}>Informes creados: {apoyoEducativoInformesUltimaGeneracion.length}</strong>
+                  <div style={{ color: "#cbd5e1", fontSize: "13px" }}>Cada estudiante conserva su informe individual; también podés descargar todos juntos para imprimirlos en una sola operación.</div>
+                </div>
+                <button type="button" style={secondaryButtonStyle} onClick={() => void handleDescargarLoteApoyoEducativo()} disabled={downloadingApoyoEducativoLote}>
+                  {downloadingApoyoEducativoLote ? "Preparando lote..." : "Descargar lote para imprimir"}
+                </button>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "8px" }}>
+                {apoyoEducativoInformesUltimaGeneracion.map((informe) => (
+                  <div key={`apoyo-generado-${informe.ApoyoEducativoEstudianteId}`} style={{ padding: "8px 10px", borderRadius: "10px", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(148, 163, 184, 0.22)" }}>
+                    <strong>{informe.EstudianteNombre || `Estudiante ${informe.EstudianteId}`}</strong>
+                    <div style={{ color: "#cbd5e1", fontSize: "13px" }}>{informe.Seccion || ""}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {apoyoEducativoGeneratorOpen && (
             <div style={{ marginTop: "16px", display: "grid", gap: "14px", padding: "14px", borderRadius: "16px", border: "1px solid rgba(45, 212, 191, 0.55)", background: "rgba(15, 34, 51, 0.82)", color: "#e5eefb" }}>
               <div style={{ display: "grid", gap: "8px" }}>
@@ -9571,7 +9643,7 @@ function registrarPrimeraSeleccionAsistencia(estudianteId: number) {
                     </label>
                   </div>
                   <div className="table-wrap">
-                    <table>
+                    <table className="adecuacion-zebra-list apoyo-educativo-descripciones">
                       <thead>
                         <tr>
                           <th></th>
@@ -9582,7 +9654,11 @@ function registrarPrimeraSeleccionAsistencia(estudianteId: number) {
                       </thead>
                       <tbody>
                         {apoyoEducativoCatalogoResultados.map((item) => (
-                          <tr key={`catalogo-apoyo-${item.AdecuacionCatalogoId}`}>
+                          <tr
+                            key={`catalogo-apoyo-${item.AdecuacionCatalogoId}`}
+                            className="apoyo-educativo-description-row"
+                            style={{ "--apoyo-tipo-hue": getApoyoEducativoTipoHue(item.Tipo) } as React.CSSProperties}
+                          >
                             <td>
                               <input
                                 type="checkbox"
@@ -9855,6 +9931,16 @@ function registrarPrimeraSeleccionAsistencia(estudianteId: number) {
                   onClick={() => { void abrirAlertaTemprana(selected); }}
                 >
                   Alerta Temprana
+                </button>
+              ) : null}
+              {selected && /20\s*[-–]\s*26/.test(String(selected.GrupoNombre || "")) && /comit[eé]\s+de\s+evaluaci[oó]n/i.test(String(selected.MateriaNombre || "")) ? (
+                <button
+                  type="button"
+                  style={getGestionPanelButtonStyle("reportes")}
+                  onClick={() => window.location.assign(`/horarios-cuidados?periodoId=${encodeURIComponent(String(selected.PeriodoId || ""))}`)}
+                  title="Configurar y generar el horario de cuido de las pruebas"
+                >
+                  Horarios de Cuido
                 </button>
               ) : null}
             </div>

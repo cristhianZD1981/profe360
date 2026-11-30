@@ -4,6 +4,7 @@ import * as XLSX from "xlsx";
 import { applyInstitutionScope, requireAuth, requireRoles } from "../../middlewares/auth.middleware";
 import { getPool, sql } from "../../config/database";
 import { ok, created, badRequest } from "../../utils/http";
+import { getCostaRicaIsoDate } from "../../utils/date.utils";
 import {
   asegurarEstructuraEval360ParaTraslado,
   copiarAsistenciaPorTraslado,
@@ -12,6 +13,7 @@ import {
 } from "./matricula-traslado.utils";
 import { bumpProfesorPeriodoEstadosVersion } from "../periodos-profesor/periodos-profesor.utils";
 import { ensureSustitucionProfesorTables, procesarSustitucionesProfesor } from "./sustitucion-profesor.utils";
+import costaRicaDta from "../../data/costa-rica-dta.json";
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -31,6 +33,183 @@ function getInstitutionId(req: any, res: any) {
   return Number(institucionId);
 }
 
+const mediosTransportePermitidos = new Set([
+  "AUTOBUS_CONTRATADO", "TAXI_FORMAL", "CABOTAJE_MENOR",
+  "AUTOBUS_PUBLICO", "CABOTAJE_MAYOR", "VEHICULO_4X4"
+]);
+
+function normalizarSolicitudTransporte(solicitud: any): { error?: string; data?: any } {
+  if (!solicitud || typeof solicitud !== "object") return { error: "Completá los datos de la solicitud de transporte." };
+  const nacionalidadEncargado = String(solicitud.nacionalidadEncargado || "").trim();
+  const generoEncargado = String(solicitud.generoEncargado || "").trim();
+  const provinciaCodigo = Number(solicitud.provinciaCodigo);
+  const cantonCodigo = Number(solicitud.cantonCodigo);
+  const distritoCodigo = Number(solicitud.distritoCodigo);
+  const poblado = String(solicitud.poblado || "").trim() || null;
+  const distanciaKm = Number(solicitud.distanciaKm);
+  const costoDiario = Number(solicitud.costoDiario);
+  const booleans = [solicitud.transportePublicoAdecuado, solicitud.centroEducativoMasCercano, solicitud.especialidadTecnica];
+  const medios: string[] = Array.from(new Set<string>(Array.isArray(solicitud.mediosTransporte) ? solicitud.mediosTransporte.map((value: any) => String(value)) : []));
+  const especialidadTecnicaNombre = String(solicitud.especialidadTecnicaNombre || "").trim() || null;
+  const provincia = (costaRicaDta.provinces as Array<{ id: number; name: string }>).find(row => row.id === provinciaCodigo);
+  const canton = (costaRicaDta.cantons as Array<{ id: number; provinceId: number; name: string }>).find(row => row.id === cantonCodigo && row.provinceId === provinciaCodigo);
+  const distrito = (costaRicaDta.districts as Array<{ id: number; cantonId: number; name: string }>).find(row => row.id === distritoCodigo && row.cantonId === cantonCodigo);
+
+  if (!nacionalidadEncargado || nacionalidadEncargado.length > 100) return { error: "Indicá una nacionalidad válida para el encargado." };
+  if (!["Masculino", "Femenino"].includes(generoEncargado)) return { error: "Seleccioná el género del encargado." };
+  if (!provincia || !canton || !distrito) return { error: "La provincia, el cantón y el distrito deben corresponder entre sí." };
+  if (poblado && poblado.length > 150) return { error: "El poblado no puede superar los 150 caracteres." };
+  if (!Number.isFinite(distanciaKm) || distanciaKm < 0 || distanciaKm > 999999) return { error: "Indicá una distancia válida en kilómetros." };
+  if (booleans.some(value => typeof value !== "boolean")) return { error: "Completá las respuestas de transporte público, centro más cercano y especialidad técnica." };
+  if (medios.length === 0 || medios.some(value => !mediosTransportePermitidos.has(value))) return { error: "Seleccioná al menos un medio de transporte válido." };
+  if (solicitud.especialidadTecnica && !especialidadTecnicaNombre) return { error: "Indicá el nombre de la especialidad técnica." };
+  if (especialidadTecnicaNombre && especialidadTecnicaNombre.length > 150) return { error: "El nombre de la especialidad no puede superar los 150 caracteres." };
+  if (!Number.isFinite(costoDiario) || costoDiario < 0 || costoDiario > 9999999999.99) return { error: "Indicá un costo diario válido en colones." };
+
+  return {
+    data: {
+      nacionalidadEncargado, generoEncargado, provinciaCodigo, provincia: provincia.name,
+      cantonCodigo, canton: canton.name, distritoCodigo, distrito: distrito.name, poblado,
+      distanciaKm, transportePublicoAdecuado: solicitud.transportePublicoAdecuado,
+      centroEducativoMasCercano: solicitud.centroEducativoMasCercano,
+      especialidadTecnica: solicitud.especialidadTecnica, especialidadTecnicaNombre,
+      mediosTransporte: medios, mediosTransporteJson: JSON.stringify(medios), costoDiario
+    }
+  };
+}
+
+async function guardarSolicitudTransporte(transaction: any, matriculaId: number, habilitada: boolean, solicitud: any) {
+  await transaction.request()
+    .input("matriculaId", sql.Int, matriculaId)
+    .input("solicitaBecaTransporte", sql.Bit, habilitada)
+    .query(`
+      UPDATE dbo.MatriculaDetalle
+      SET SolicitaBecaTransporte = @solicitaBecaTransporte, UpdatedAt = SYSDATETIME()
+      WHERE MatriculaId = @matriculaId
+    `);
+
+  // Al desmarcar el beneficio se conserva lo ya capturado para poder reactivarlo.
+  if (!habilitada || !solicitud) return;
+
+  const request = transaction.request()
+    .input("matriculaId", sql.Int, matriculaId)
+    .input("nacionalidadEncargado", sql.NVarChar(100), solicitud.nacionalidadEncargado)
+    .input("generoEncargado", sql.NVarChar(20), solicitud.generoEncargado)
+    .input("provinciaCodigo", sql.Int, solicitud.provinciaCodigo)
+    .input("provincia", sql.NVarChar(80), solicitud.provincia)
+    .input("cantonCodigo", sql.Int, solicitud.cantonCodigo)
+    .input("canton", sql.NVarChar(100), solicitud.canton)
+    .input("distritoCodigo", sql.Int, solicitud.distritoCodigo)
+    .input("distrito", sql.NVarChar(100), solicitud.distrito)
+    .input("poblado", sql.NVarChar(150), solicitud.poblado)
+    .input("distanciaKm", sql.Decimal(8, 2), solicitud.distanciaKm)
+    .input("transportePublicoAdecuado", sql.Bit, solicitud.transportePublicoAdecuado)
+    .input("centroEducativoMasCercano", sql.Bit, solicitud.centroEducativoMasCercano)
+    .input("especialidadTecnica", sql.Bit, solicitud.especialidadTecnica)
+    .input("especialidadTecnicaNombre", sql.NVarChar(150), solicitud.especialidadTecnicaNombre)
+    .input("mediosTransporteJson", sql.NVarChar(1000), solicitud.mediosTransporteJson)
+    .input("costoDiario", sql.Decimal(12, 2), solicitud.costoDiario);
+
+  await request.query(`
+    IF EXISTS (SELECT 1 FROM dbo.MatriculaSolicitudTransporte WHERE MatriculaId = @matriculaId)
+    BEGIN
+      UPDATE dbo.MatriculaSolicitudTransporte
+      SET NacionalidadEncargado=@nacionalidadEncargado, GeneroEncargado=@generoEncargado,
+          ProvinciaCodigo=@provinciaCodigo, Provincia=@provincia,
+          CantonCodigo=@cantonCodigo, Canton=@canton,
+          DistritoCodigo=@distritoCodigo, Distrito=@distrito, Poblado=@poblado,
+          DistanciaKm=@distanciaKm, TransportePublicoAdecuado=@transportePublicoAdecuado,
+          CentroEducativoMasCercano=@centroEducativoMasCercano,
+          EspecialidadTecnica=@especialidadTecnica, EspecialidadTecnicaNombre=@especialidadTecnicaNombre,
+          MediosTransporteJson=@mediosTransporteJson, CostoDiario=@costoDiario, UpdatedAt=SYSDATETIME()
+      WHERE MatriculaId=@matriculaId;
+    END
+    ELSE
+    BEGIN
+      INSERT INTO dbo.MatriculaSolicitudTransporte
+      (MatriculaId, NacionalidadEncargado, GeneroEncargado, ProvinciaCodigo, Provincia,
+       CantonCodigo, Canton, DistritoCodigo, Distrito, Poblado, DistanciaKm,
+       TransportePublicoAdecuado, CentroEducativoMasCercano, EspecialidadTecnica,
+       EspecialidadTecnicaNombre, MediosTransporteJson, CostoDiario)
+      VALUES
+      (@matriculaId, @nacionalidadEncargado, @generoEncargado, @provinciaCodigo, @provincia,
+       @cantonCodigo, @canton, @distritoCodigo, @distrito, @poblado, @distanciaKm,
+       @transportePublicoAdecuado, @centroEducativoMasCercano, @especialidadTecnica,
+       @especialidadTecnicaNombre, @mediosTransporteJson, @costoDiario);
+    END
+  `);
+}
+
+// Guardar operaciones que identifican explícitamente un año, período o grupo.
+// Las consultas históricas siguen permitidas; los writes requieren ambos estados activos.
+router.use(async (req: any, res: any, next: any) => {
+  if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) return next();
+  if (String(req.path || "").startsWith("/matriculas-anticipadas")) return next(); // The dedicated handlers validate their date window.
+  try {
+    const body = req.body || {};
+    const path = String(req.path || "");
+    const pathId = Number(req.params?.id || String(path.match(/\/(\d+)(?:\/|$)/)?.[1] || ""));
+    const pathKinds: Array<[string, string]> = [
+      ["/grupos/", "grupo"], ["/matriculas/", "matricula"],
+      ["/asignaciones-docentes/", "asignacion"], ["/grupos-materia/", "grupoMateria"],
+      ["/horarios-grupo/", "horarioGrupo"], ["/fechas-clase/", "fechaClase"]
+    ];
+    const pathKind = pathKinds.find(([prefix]) => path.startsWith(prefix) && Number.isFinite(pathId))?.[1] || "";
+    const numeric = (...values: any[]) => {
+      const value = values.find((item) => item !== undefined && item !== null && item !== "");
+      return Number.isInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
+    };
+    const anioId = numeric(body.anioLectivoId, body.AnioLectivoId);
+    const periodoId = numeric(body.periodoId, body.PeriodoId);
+    const grupoId = numeric(body.grupoId, body.GrupoId, pathKind === "grupo" ? pathId : null);
+    const matriculaId = numeric(body.matriculaId, body.MatriculaId, pathKind === "matricula" ? pathId : null);
+    const asignacionId = numeric(body.asignacionDocenteId, body.AsignacionDocenteId, pathKind === "asignacion" ? pathId : null);
+    const grupoMateriaId = numeric(body.grupoMateriaId, body.GrupoMateriaId, pathKind === "grupoMateria" ? pathId : null);
+    const horarioGrupoId = numeric(body.horarioGrupoId, body.HorarioGrupoId, pathKind === "horarioGrupo" ? pathId : null);
+    const fechaClaseId = numeric(body.fechaClaseId, body.FechaClaseId, pathKind === "fechaClase" ? pathId : null);
+    if (![anioId, periodoId, grupoId, matriculaId, asignacionId, grupoMateriaId, horarioGrupoId, fechaClaseId].some(Boolean)) return next();
+    const institucionId = req.auth?.institucionId;
+    if (!institucionId) return next();
+    const pool = await getPool();
+    const result = await pool.request()
+      .input("institucionId", sql.Int, Number(institucionId))
+      .input("anioId", sql.Int, anioId)
+      .input("periodoId", sql.Int, periodoId)
+      .input("grupoId", sql.Int, grupoId)
+      .input("matriculaId", sql.Int, matriculaId)
+      .input("asignacionId", sql.Int, asignacionId)
+      .input("grupoMateriaId", sql.Int, grupoMateriaId)
+      .input("horarioGrupoId", sql.Int, horarioGrupoId)
+      .input("fechaClaseId", sql.Int, fechaClaseId)
+      .query(`
+        SELECT CAST(CASE WHEN EXISTS (SELECT 1 FROM (
+          SELECT a.Estado AnioEstado, CAST(NULL AS NVARCHAR(12)) PeriodoEstado FROM dbo.AnioLectivo a WHERE a.AnioLectivoId=@anioId AND a.InstitucionId=@institucionId
+          UNION ALL SELECT a.Estado, p.Estado FROM dbo.Periodo p JOIN dbo.AnioLectivo a ON a.AnioLectivoId=p.AnioLectivoId WHERE p.PeriodoId=@periodoId AND a.InstitucionId=@institucionId
+          UNION ALL SELECT a.Estado, CAST(NULL AS NVARCHAR(12)) FROM dbo.Grupo g JOIN dbo.AnioLectivo a ON a.AnioLectivoId=g.AnioLectivoId WHERE g.GrupoId=@grupoId AND g.InstitucionId=@institucionId
+          UNION ALL SELECT a.Estado, CAST(NULL AS NVARCHAR(12)) FROM dbo.Matricula m JOIN dbo.Estudiante e ON e.EstudianteId=m.EstudianteId JOIN dbo.AnioLectivo a ON a.AnioLectivoId=m.AnioLectivoId WHERE m.MatriculaId=@matriculaId AND e.InstitucionId=@institucionId
+          UNION ALL SELECT a.Estado, p.Estado FROM dbo.AsignacionDocente d JOIN dbo.AnioLectivo a ON a.AnioLectivoId=d.AnioLectivoId LEFT JOIN dbo.Periodo p ON p.PeriodoId=d.PeriodoId WHERE d.AsignacionDocenteId=@asignacionId AND d.InstitucionId=@institucionId
+          UNION ALL SELECT a.Estado, CAST(NULL AS NVARCHAR(12)) FROM dbo.GrupoMateria gm JOIN dbo.Grupo g ON g.GrupoId=gm.GrupoId JOIN dbo.AnioLectivo a ON a.AnioLectivoId=g.AnioLectivoId WHERE gm.GrupoMateriaId=@grupoMateriaId AND g.InstitucionId=@institucionId
+          UNION ALL SELECT a.Estado, CAST(NULL AS NVARCHAR(12)) FROM dbo.HorarioGrupo h JOIN dbo.GrupoMateria gm ON gm.GrupoMateriaId=h.GrupoMateriaId JOIN dbo.Grupo g ON g.GrupoId=gm.GrupoId JOIN dbo.AnioLectivo a ON a.AnioLectivoId=g.AnioLectivoId WHERE h.HorarioGrupoId=@horarioGrupoId AND g.InstitucionId=@institucionId
+          UNION ALL SELECT a.Estado, p.Estado FROM dbo.FechaClase f JOIN dbo.HorarioGrupo h ON h.HorarioGrupoId=f.HorarioGrupoId JOIN dbo.GrupoMateria gm ON gm.GrupoMateriaId=h.GrupoMateriaId JOIN dbo.Grupo g ON g.GrupoId=gm.GrupoId JOIN dbo.AnioLectivo a ON a.AnioLectivoId=g.AnioLectivoId LEFT JOIN dbo.Periodo p ON p.PeriodoId=f.PeriodoId WHERE f.FechaClaseId=@fechaClaseId AND g.InstitucionId=@institucionId
+        ) x
+        WHERE x.AnioEstado <> N'Activo' OR (x.PeriodoEstado IS NOT NULL AND x.PeriodoEstado <> N'Activo')
+        ) THEN 1 ELSE 0 END AS BIT) AS Blocked
+      `);
+    const state = result.recordset[0];
+    if (state?.Blocked) {
+      const isEarlyMatricula = (
+        req.method === "POST" && path === "/matriculas" ||
+        req.method === "PUT" && /^\/matriculas\/\d+$/.test(path)
+      ) && anioId && await matriculaAnticipadaDisponible(pool, Number(institucionId), Number(anioId));
+      if (isEarlyMatricula) return next();
+      return res.status(409).json({ ok: false, code: "ANIO_LECTIVO_NO_EDITABLE", message: "La gestión está deshabilitada porque su año lectivo o período no está activo. Los años cerrados son solo de consulta." });
+    }
+    return next();
+  } catch (error) {
+    return next(error);
+  }
+});
+
 async function ensureRutaTransporteFields(pool: any) {
   if (!rutasTransporteSchemaReady) {
     rutasTransporteSchemaReady = pool.request().query(`
@@ -48,6 +227,28 @@ async function ensureRutaTransporteFields(pool: any) {
 function invalidDateRange(fechaInicio?: string | null, fechaFin?: string | null) {
   if (!fechaInicio || !fechaFin) return false;
   return new Date(fechaInicio) > new Date(fechaFin);
+}
+
+function fechaCostaRicaHoy() {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Costa_Rica", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const part = (type: string) => parts.find((item) => item.type === type)?.value || "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+async function matriculaAnticipadaDisponible(pool: any, institucionId: number, anioLectivoId: number) {
+  const result = await pool.request()
+    .input("institucionId", sql.Int, institucionId)
+    .input("anioLectivoId", sql.Int, anioLectivoId)
+    .query(`
+      SELECT TOP 1 MatriculaAnticipadaHabilitada, FechaInicioMatriculaAnticipada, FechaFinMatriculaAnticipada
+      FROM dbo.AnioLectivo
+      WHERE AnioLectivoId=@anioLectivoId AND InstitucionId=@institucionId AND Estado=N'Inactivo'
+    `);
+  const year = result.recordset[0];
+  if (!year?.MatriculaAnticipadaHabilitada) return false;
+  const format = (date: any) => date instanceof Date ? date.toISOString().slice(0, 10) : String(date || "").slice(0, 10);
+  const today = fechaCostaRicaHoy();
+  return today >= format(year.FechaInicioMatriculaAnticipada) && today <= format(year.FechaFinMatriculaAnticipada);
 }
 
 function isValidNonNegativeId(value: any) {
@@ -781,13 +982,16 @@ async function getDocentesCatalogo(pool: any, institucionId: number) {
         u.SegundoApellido,
         STRING_AGG(r.Nombre, ', ') AS Roles
       FROM dbo.Usuario u
-      INNER JOIN dbo.UsuarioRol ur
-        ON ur.UsuarioId = u.UsuarioId
+      INNER JOIN dbo.UsuarioInstitucion ui
+        ON ui.UsuarioId = u.UsuarioId
+       AND ui.InstitucionId = @institucionId
+       AND ui.Activo = 1
+      INNER JOIN dbo.UsuarioInstitucionRol ur
+        ON ur.UsuarioInstitucionId = ui.UsuarioInstitucionId
        AND ur.Activo = 1
       INNER JOIN dbo.Rol r
         ON r.RolId = ur.RolId
-      WHERE u.InstitucionId = @institucionId
-        AND u.Activo = 1
+      WHERE u.Activo = 1
         AND r.Nombre IN (N'PROFESOR', N'PROFESOR_GUIA')
       GROUP BY
         u.UsuarioId,
@@ -810,15 +1014,21 @@ async function getDocentesProfeGuia12Catalogo(pool: any, institucionId: number) 
         u.PrimerApellido,
         u.SegundoApellido
       FROM dbo.Usuario u
-      WHERE u.InstitucionId = @institucionId
-        AND u.Activo = 1
+      WHERE u.Activo = 1
+        AND EXISTS (
+          SELECT 1 FROM dbo.UsuarioInstitucion ui
+          WHERE ui.UsuarioId = u.UsuarioId AND ui.InstitucionId = @institucionId AND ui.Activo = 1
+        )
         AND EXISTS (
           SELECT 1
-          FROM dbo.UsuarioRol ur
+          FROM dbo.UsuarioInstitucion ui
+          INNER JOIN dbo.UsuarioInstitucionRol ur ON ur.UsuarioInstitucionId = ui.UsuarioInstitucionId
           INNER JOIN dbo.Rol r
             ON r.RolId = ur.RolId
-          WHERE ur.UsuarioId = u.UsuarioId
+          WHERE ui.UsuarioId = u.UsuarioId
             AND ur.Activo = 1
+            AND ui.InstitucionId = @institucionId
+            AND ui.Activo = 1
             AND r.Nombre IN (N'PROFESOR', N'PROFESOR_GUIA')
         )
       ORDER BY u.PrimerApellido, u.SegundoApellido, u.Nombre
@@ -2949,6 +3159,13 @@ router.patch("/adecuaciones/:id/reactivar", async (req, res) => {
 /* =========================================================
    RUTAS DE TRANSPORTE
    ========================================================= */
+router.get("/catalogos-transporte/geografia", async (_req, res) => {
+  const provincias = costaRicaDta.provinces.map(row => ({ Codigo: row.id, Nombre: row.name }));
+  const cantones = costaRicaDta.cantons.map(row => ({ Codigo: row.id, Nombre: row.name, ProvinciaId: row.provinceId }));
+  const distritos = costaRicaDta.districts.map(row => ({ Codigo: row.id, Nombre: row.name, CantonId: row.cantonId }));
+  return ok(res, { provinces: provincias, cantons: cantones, districts: distritos });
+});
+
 router.get("/rutas-transporte", async (req, res) => {
   try {
     const institucionId = getInstitutionId(req, res);
@@ -3243,10 +3460,14 @@ router.get("/anios-lectivos", async (req, res) => {
           Nombre,
           FechaInicio,
           FechaFin,
-          Activo
+          Activo,
+          Estado,
+          MatriculaAnticipadaHabilitada,
+          FechaInicioMatriculaAnticipada,
+          FechaFinMatriculaAnticipada
         FROM dbo.AnioLectivo
         WHERE InstitucionId = @institucionId
-          AND (@incluirInactivos = 1 OR Activo = 1)
+          AND (@incluirInactivos = 1 OR Estado <> N'Inactivo')
           AND (
             @q = '%%'
             OR Nombre LIKE @q
@@ -3271,7 +3492,7 @@ router.post("/anios-lectivos", async (req, res) => {
     const institucionId = getInstitutionId(req, res);
     if (institucionId === null) return;
 
-    const { nombre, fechaInicio, fechaFin } = req.body;
+    const { nombre, fechaInicio, fechaFin, matriculaAnticipadaHabilitada, fechaInicioMatriculaAnticipada, fechaFinMatriculaAnticipada } = req.body;
 
     if (!nombre || !fechaInicio || !fechaFin) {
       return badRequest(res, "nombre, fechaInicio y fechaFin son obligatorios");
@@ -3279,6 +3500,9 @@ router.post("/anios-lectivos", async (req, res) => {
 
     if (invalidDateRange(fechaInicio, fechaFin)) {
       return badRequest(res, "La fechaInicio no puede ser mayor que la fechaFin");
+    }
+    if (matriculaAnticipadaHabilitada && (!fechaInicioMatriculaAnticipada || !fechaFinMatriculaAnticipada || invalidDateRange(fechaInicioMatriculaAnticipada, fechaFinMatriculaAnticipada))) {
+      return badRequest(res, "Para habilitar matrícula anticipada, indicá un rango válido de fecha de inicio y fecha fin");
     }
 
     const pool = await getPool();
@@ -3306,6 +3530,9 @@ router.post("/anios-lectivos", async (req, res) => {
       .input("nombre", sql.NVarChar, nombre)
       .input("fechaInicio", sql.Date, fechaInicio)
       .input("fechaFin", sql.Date, fechaFin)
+      .input("matriculaAnticipadaHabilitada", sql.Bit, Boolean(matriculaAnticipadaHabilitada))
+      .input("fechaInicioMatriculaAnticipada", sql.Date, matriculaAnticipadaHabilitada ? fechaInicioMatriculaAnticipada : null)
+      .input("fechaFinMatriculaAnticipada", sql.Date, matriculaAnticipadaHabilitada ? fechaFinMatriculaAnticipada : null)
       .query(`
         INSERT INTO dbo.AnioLectivo
         (
@@ -3314,6 +3541,10 @@ router.post("/anios-lectivos", async (req, res) => {
           FechaInicio,
           FechaFin,
           Activo,
+          Estado,
+          MatriculaAnticipadaHabilitada,
+          FechaInicioMatriculaAnticipada,
+          FechaFinMatriculaAnticipada,
           CreatedAt
         )
         OUTPUT INSERTED.*
@@ -3323,7 +3554,11 @@ router.post("/anios-lectivos", async (req, res) => {
           @nombre,
           @fechaInicio,
           @fechaFin,
-          1,
+          0,
+          N'Inactivo',
+          @matriculaAnticipadaHabilitada,
+          @fechaInicioMatriculaAnticipada,
+          @fechaFinMatriculaAnticipada,
           SYSDATETIME()
         )
       `);
@@ -3353,7 +3588,8 @@ router.put("/anios-lectivos/:id", async (req, res) => {
     if (institucionId === null) return;
 
     const id = Number(req.params.id);
-    const { nombre, fechaInicio, fechaFin } = req.body;
+    const { nombre, fechaInicio, fechaFin, matriculaAnticipadaHabilitada, fechaInicioMatriculaAnticipada, fechaFinMatriculaAnticipada } = req.body;
+    const updateMatriculaAnticipada = Object.prototype.hasOwnProperty.call(req.body || {}, "matriculaAnticipadaHabilitada");
 
     if (!isValidNonNegativeId(id)) {
       return badRequest(res, "Id inválido");
@@ -3365,6 +3601,9 @@ router.put("/anios-lectivos/:id", async (req, res) => {
 
     if (invalidDateRange(fechaInicio, fechaFin)) {
       return badRequest(res, "La fechaInicio no puede ser mayor que la fechaFin");
+    }
+    if (matriculaAnticipadaHabilitada && (!fechaInicioMatriculaAnticipada || !fechaFinMatriculaAnticipada || invalidDateRange(fechaInicioMatriculaAnticipada, fechaFinMatriculaAnticipada))) {
+      return badRequest(res, "Para habilitar matrícula anticipada, indicá un rango válido de fecha de inicio y fecha fin");
     }
 
     const pool = await getPool();
@@ -3395,24 +3634,27 @@ router.put("/anios-lectivos/:id", async (req, res) => {
       .input("nombre", sql.NVarChar, nombre)
       .input("fechaInicio", sql.Date, fechaInicio)
       .input("fechaFin", sql.Date, fechaFin)
+      .input("matriculaAnticipadaHabilitada", sql.Bit, Boolean(matriculaAnticipadaHabilitada))
+      .input("updateMatriculaAnticipada", sql.Bit, updateMatriculaAnticipada)
+      .input("fechaInicioMatriculaAnticipada", sql.Date, matriculaAnticipadaHabilitada ? fechaInicioMatriculaAnticipada : null)
+      .input("fechaFinMatriculaAnticipada", sql.Date, matriculaAnticipadaHabilitada ? fechaFinMatriculaAnticipada : null)
       .query(`
         UPDATE dbo.AnioLectivo
         SET
           Nombre = @nombre,
           FechaInicio = @fechaInicio,
           FechaFin = @fechaFin,
+          MatriculaAnticipadaHabilitada = CASE WHEN Estado = N'Inactivo' AND @updateMatriculaAnticipada = 1 THEN @matriculaAnticipadaHabilitada ELSE MatriculaAnticipadaHabilitada END,
+          FechaInicioMatriculaAnticipada = CASE WHEN Estado = N'Inactivo' AND @updateMatriculaAnticipada = 1 THEN @fechaInicioMatriculaAnticipada ELSE FechaInicioMatriculaAnticipada END,
+          FechaFinMatriculaAnticipada = CASE WHEN Estado = N'Inactivo' AND @updateMatriculaAnticipada = 1 THEN @fechaFinMatriculaAnticipada ELSE FechaFinMatriculaAnticipada END,
           UpdatedAt = SYSDATETIME()
         OUTPUT INSERTED.*
         WHERE AnioLectivoId = @id
           AND InstitucionId = @institucionId
+          AND Estado <> N'Cerrado'
       `);
 
-    if (!result.recordset.length) {
-      return res.status(404).json({
-        ok: false,
-        message: "Año lectivo no encontrado"
-      });
-    }
+    if (!result.recordset.length) return res.status(409).json({ ok: false, message: "El año lectivo está cerrado y no se puede modificar" });
 
     return ok(res, result.recordset[0], "Año lectivo actualizado correctamente");
   } catch (error: any) {
@@ -3452,18 +3694,16 @@ router.delete("/anios-lectivos/:id", async (req, res) => {
         UPDATE dbo.AnioLectivo
         SET
           Activo = 0,
+          Estado = N'Inactivo',
           UpdatedAt = SYSDATETIME()
         OUTPUT INSERTED.AnioLectivoId
         WHERE AnioLectivoId = @id
           AND InstitucionId = @institucionId
+          AND Estado = N'Inactivo'
+          AND Estado <> N'Cerrado'
       `);
 
-    if (!result.recordset.length) {
-      return res.status(404).json({
-        ok: false,
-        message: "Año lectivo no encontrado"
-      });
-    }
+    if (!result.recordset.length) return res.status(409).json({ ok: false, message: "No se puede inactivar un año cerrado" });
 
     return ok(res, { AnioLectivoId: id }, "Año lectivo desactivado correctamente");
   } catch (error) {
@@ -3494,18 +3734,24 @@ router.patch("/anios-lectivos/:id/reactivar", async (req, res) => {
         UPDATE dbo.AnioLectivo
         SET
           Activo = 1,
+          Estado = N'Activo',
+          MatriculaAnticipadaHabilitada = 0,
+          FechaInicioMatriculaAnticipada = NULL,
+          FechaFinMatriculaAnticipada = NULL,
           UpdatedAt = SYSDATETIME()
         OUTPUT INSERTED.AnioLectivoId
         WHERE AnioLectivoId = @id
           AND InstitucionId = @institucionId
+          AND Estado = N'Inactivo'
+          AND NOT EXISTS (
+            SELECT 1 FROM dbo.AnioLectivo anterior
+            WHERE anterior.InstitucionId = @institucionId
+              AND anterior.FechaInicio < (SELECT actual.FechaInicio FROM dbo.AnioLectivo actual WHERE actual.AnioLectivoId = @id)
+              AND anterior.Estado <> N'Cerrado'
+          )
       `);
 
-    if (!result.recordset.length) {
-      return res.status(404).json({
-        ok: false,
-        message: "Año lectivo no encontrado"
-      });
-    }
+    if (!result.recordset.length) return res.status(409).json({ ok: false, message: "No se puede activar: cerrá primero el año lectivo anterior" });
 
     return ok(res, { AnioLectivoId: id }, "Año lectivo reactivado correctamente");
   } catch (error) {
@@ -3514,6 +3760,90 @@ router.patch("/anios-lectivos/:id/reactivar", async (req, res) => {
       ok: false,
       message: "Error interno al reactivar año lectivo"
     });
+  }
+});
+
+router.patch("/anios-lectivos/:id/cerrar", async (req, res) => {
+  try {
+    const institucionId = getInstitutionId(req, res);
+    if (institucionId === null) return;
+    const id = Number(req.params.id);
+    if (!isValidPositiveId(id)) return badRequest(res, "Id inválido");
+    const pool = await getPool();
+    const result = await pool.request()
+      .input("id", sql.Int, id)
+      .input("institucionId", sql.Int, institucionId)
+      .query(`
+        SET XACT_ABORT ON;
+        BEGIN TRANSACTION;
+        UPDATE dbo.AnioLectivo
+          SET Estado = N'Cerrado', Activo = 0, UpdatedAt = SYSDATETIME()
+          WHERE AnioLectivoId = @id AND InstitucionId = @institucionId AND Estado = N'Activo';
+        DECLARE @anioCerrado INT = @@ROWCOUNT;
+        IF @anioCerrado = 0
+        BEGIN
+          ROLLBACK TRANSACTION;
+          SELECT CAST(NULL AS INT) AnioLectivoId, CAST(NULL AS NVARCHAR(12)) Estado WHERE 1=0;
+          RETURN;
+        END;
+        UPDATE dbo.Periodo
+          SET EstadoAntesCierre = Estado, Estado = N'Cerrado', Activo = 0, UpdatedAt = SYSDATETIME()
+          WHERE AnioLectivoId = @id AND Estado <> N'Cerrado';
+        COMMIT TRANSACTION;
+        SELECT AnioLectivoId, Estado FROM dbo.AnioLectivo WHERE AnioLectivoId = @id AND InstitucionId = @institucionId;
+      `);
+    if (!result.recordset.length) return res.status(409).json({ ok: false, message: "El año debe estar activo para poder cerrarlo" });
+    return ok(res, result.recordset[0], "Año lectivo cerrado; queda disponible solo para consulta");
+  } catch (error) {
+    console.error("Error al cerrar año lectivo:", error);
+    return res.status(500).json({ ok: false, message: "Error interno al cerrar año lectivo" });
+  }
+});
+
+router.patch("/anios-lectivos/:id/reabrir", async (req, res) => {
+  if (!req.auth?.roles?.includes("SUPER_ADMIN")) return res.status(403).json({ ok: false, message: "Solo Super Administrador puede revertir el cierre" });
+  try {
+    const institucionId = getInstitutionId(req, res);
+    if (institucionId === null) return;
+    const id = Number(req.params.id);
+    if (!isValidPositiveId(id)) return badRequest(res, "Id inválido");
+    const pool = await getPool();
+    const result = await pool.request()
+      .input("id", sql.Int, id)
+      .input("institucionId", sql.Int, institucionId)
+      .query(`
+        SET XACT_ABORT ON;
+        BEGIN TRANSACTION;
+        UPDATE dbo.AnioLectivo
+          SET Estado = N'Activo', Activo = 1, UpdatedAt = SYSDATETIME()
+          WHERE AnioLectivoId = @id AND InstitucionId = @institucionId AND Estado = N'Cerrado'
+            AND NOT EXISTS (
+              SELECT 1 FROM dbo.AnioLectivo anterior
+              WHERE anterior.InstitucionId = @institucionId
+                AND anterior.FechaInicio < (SELECT actual.FechaInicio FROM dbo.AnioLectivo actual WHERE actual.AnioLectivoId = @id)
+                AND anterior.Estado <> N'Cerrado'
+            );
+        DECLARE @anioReabierto INT = @@ROWCOUNT;
+        IF @anioReabierto = 0
+        BEGIN
+          ROLLBACK TRANSACTION;
+          SELECT CAST(NULL AS INT) AnioLectivoId, CAST(NULL AS NVARCHAR(12)) Estado WHERE 1=0;
+          RETURN;
+        END;
+        IF @anioReabierto = 1
+          UPDATE dbo.Periodo
+            SET Estado = ISNULL(EstadoAntesCierre, N'Activo'),
+                Activo = CASE WHEN ISNULL(EstadoAntesCierre, N'Activo') = N'Activo' THEN 1 ELSE 0 END,
+                EstadoAntesCierre = NULL, UpdatedAt = SYSDATETIME()
+            WHERE AnioLectivoId = @id AND Estado = N'Cerrado';
+        COMMIT TRANSACTION;
+        SELECT AnioLectivoId, Estado FROM dbo.AnioLectivo WHERE AnioLectivoId = @id AND InstitucionId = @institucionId;
+      `);
+    if (!result.recordset.length) return res.status(409).json({ ok: false, message: "No se pudo reabrir. Verificá que esté cerrado y que el año anterior también esté cerrado" });
+    return ok(res, result.recordset[0], "Año lectivo reabierto por Super Administrador");
+  } catch (error) {
+    console.error("Error al reabrir año lectivo:", error);
+    return res.status(500).json({ ok: false, message: "Error interno al reabrir año lectivo" });
   }
 });
 
@@ -3543,12 +3873,13 @@ router.get("/periodos", async (req, res) => {
           p.FechaInicio,
           p.FechaFin,
           p.Activo,
+          p.Estado,
           a.Nombre AS AnioNombre
         FROM dbo.Periodo p
         INNER JOIN dbo.AnioLectivo a
           ON a.AnioLectivoId = p.AnioLectivoId
         WHERE a.InstitucionId = @institucionId
-          AND (@incluirInactivos = 1 OR p.Activo = 1)
+          AND (@incluirInactivos = 1 OR p.Estado <> N'Inactivo')
           AND (
             @q = '%%'
             OR p.Nombre LIKE @q
@@ -3589,7 +3920,7 @@ router.post("/periodos", async (req, res) => {
       .input("anioLectivoId", sql.Int, Number(anioLectivoId))
       .input("institucionId", sql.Int, institucionId)
       .query(`
-        SELECT TOP 1 AnioLectivoId
+        SELECT TOP 1 AnioLectivoId, Estado
         FROM dbo.AnioLectivo
         WHERE AnioLectivoId = @anioLectivoId
           AND InstitucionId = @institucionId
@@ -3598,6 +3929,7 @@ router.post("/periodos", async (req, res) => {
     if (!anioValido.recordset.length) {
       return badRequest(res, "El año lectivo no pertenece a la institución");
     }
+    if (anioValido.recordset[0].Estado === "Cerrado") return res.status(409).json({ ok: false, message: "No se pueden agregar períodos a un año cerrado" });
 
     const duplicado = await pool.request()
       .input("anioLectivoId", sql.Int, Number(anioLectivoId))
@@ -3633,6 +3965,7 @@ router.post("/periodos", async (req, res) => {
           FechaInicio,
           FechaFin,
           Activo,
+          Estado,
           CreatedAt
         )
         OUTPUT INSERTED.*
@@ -3643,7 +3976,8 @@ router.post("/periodos", async (req, res) => {
           @numeroOrden,
           @fechaInicio,
           @fechaFin,
-          1,
+          0,
+          N'Inactivo',
           SYSDATETIME()
         )
       `);
@@ -3693,7 +4027,7 @@ router.put("/periodos/:id", async (req, res) => {
       .input("anioLectivoId", sql.Int, Number(anioLectivoId))
       .input("institucionId", sql.Int, institucionId)
       .query(`
-        SELECT TOP 1 AnioLectivoId
+        SELECT TOP 1 AnioLectivoId, Estado
         FROM dbo.AnioLectivo
         WHERE AnioLectivoId = @anioLectivoId
           AND InstitucionId = @institucionId
@@ -3702,6 +4036,7 @@ router.put("/periodos/:id", async (req, res) => {
     if (!anioValido.recordset.length) {
       return badRequest(res, "El año lectivo no pertenece a la institución");
     }
+    if (anioValido.recordset[0].Estado === "Cerrado") return res.status(409).json({ ok: false, message: "No se pueden modificar períodos de un año cerrado" });
 
     const duplicado = await pool.request()
       .input("anioLectivoId", sql.Int, Number(anioLectivoId))
@@ -3747,6 +4082,8 @@ router.put("/periodos/:id", async (req, res) => {
           ON a.AnioLectivoId = p.AnioLectivoId
         WHERE p.PeriodoId = @id
           AND a.InstitucionId = @institucionId
+          AND a.Estado <> N'Cerrado'
+          AND p.Estado <> N'Cerrado'
       `);
 
     if (!result.recordset.length) {
@@ -3794,6 +4131,7 @@ router.delete("/periodos/:id", async (req, res) => {
         UPDATE p
         SET
           p.Activo = 0,
+          p.Estado = N'Inactivo',
           p.UpdatedAt = SYSDATETIME()
         OUTPUT INSERTED.PeriodoId
         FROM dbo.Periodo p
@@ -3801,6 +4139,8 @@ router.delete("/periodos/:id", async (req, res) => {
           ON a.AnioLectivoId = p.AnioLectivoId
         WHERE p.PeriodoId = @id
           AND a.InstitucionId = @institucionId
+          AND a.Estado <> N'Cerrado'
+          AND p.Estado <> N'Cerrado'
       `);
 
     if (!result.recordset.length) {
@@ -3839,6 +4179,7 @@ router.patch("/periodos/:id/reactivar", async (req, res) => {
         UPDATE p
         SET
           p.Activo = 1,
+          p.Estado = N'Activo',
           p.UpdatedAt = SYSDATETIME()
         OUTPUT INSERTED.PeriodoId
         FROM dbo.Periodo p
@@ -3846,6 +4187,8 @@ router.patch("/periodos/:id/reactivar", async (req, res) => {
           ON a.AnioLectivoId = p.AnioLectivoId
         WHERE p.PeriodoId = @id
           AND a.InstitucionId = @institucionId
+          AND a.Estado = N'Activo'
+          AND p.Estado = N'Inactivo'
       `);
 
     if (!result.recordset.length) {
@@ -4653,15 +4996,15 @@ async function getUltimaMatriculaHistorica(params: {
         m.Estado,
         m.FechaMatricula,
         g.GrupoId,
-        g.Nombre AS GrupoNombre,
+        COALESCE(NULLIF(g.Nombre, N''), NULLIF(md.SeccionTexto, N''), N'Grupo pendiente de asignar') AS GrupoNombre,
         g.Nivel AS GrupoNivel,
-        g.NivelAcademico,
+        COALESCE(g.NivelAcademico, md.NivelAcademico) AS NivelAcademico,
         md.MatriculaDetalleId,
         md.EsRepitente
       FROM dbo.Matricula m
       INNER JOIN dbo.Estudiante e
         ON e.EstudianteId = m.EstudianteId
-      INNER JOIN dbo.Grupo g
+      LEFT JOIN dbo.Grupo g
         ON g.GrupoId = m.GrupoId
       LEFT JOIN dbo.MatriculaDetalle md
         ON md.MatriculaId = m.MatriculaId
@@ -5472,6 +5815,122 @@ async function processMatriculaImportRows(params: {
 /* =========================================================
    MATRICULAS
    ========================================================= */
+router.get("/matriculas-anticipadas", async (req, res) => {
+  try {
+    const institucionId = getInstitutionId(req, res);
+    if (institucionId === null) return;
+    const anioLectivoId = Number(req.query.anioLectivoId || 0) || null;
+    const pool = await getPool();
+    const result = await pool.request()
+      .input("institucionId", sql.Int, institucionId)
+      .input("anioLectivoId", sql.Int, anioLectivoId)
+      .query(`
+        SELECT ma.MatriculaAnticipadaId, ma.EstudianteId, ma.AnioLectivoId,
+          ma.Grado, ma.Seccion, ma.FechaMatricula, ma.TipoMatricula, ma.Especialidad,
+          ma.Observacion, ma.Estado, ma.MatriculaId,
+          e.Identificacion, e.Nombre, e.PrimerApellido, e.SegundoApellido,
+          a.Nombre AS AnioNombre, a.Estado AS AnioEstado
+        FROM dbo.MatriculaAnticipada ma
+        JOIN dbo.Estudiante e ON e.EstudianteId=ma.EstudianteId
+        JOIN dbo.AnioLectivo a ON a.AnioLectivoId=ma.AnioLectivoId
+        WHERE ma.InstitucionId=@institucionId AND (@anioLectivoId IS NULL OR ma.AnioLectivoId=@anioLectivoId)
+        ORDER BY ma.CreatedAt DESC, ma.MatriculaAnticipadaId DESC
+      `);
+    return ok(res, result.recordset);
+  } catch (error) {
+    console.error("Error al listar matrículas anticipadas:", error);
+    return res.status(500).json({ ok: false, message: "No se pudieron cargar las matrículas anticipadas" });
+  }
+});
+
+router.post("/matriculas-anticipadas", async (req, res) => {
+  try {
+    const institucionId = getInstitutionId(req, res);
+    if (institucionId === null) return;
+    const { estudianteId, anioLectivoId, grado, seccion, tipoMatricula, especialidad, observacion } = req.body || {};
+    if (!isValidPositiveId(estudianteId) || !isValidPositiveId(anioLectivoId)) return badRequest(res, "estudianteId y anioLectivoId son obligatorios");
+    if (grado && String(grado).length > 50 || seccion && String(seccion).length > 50) return badRequest(res, "El grado y la sección admiten hasta 50 caracteres");
+    if (tipoMatricula && String(tipoMatricula).trim().length > 120 || especialidad && String(especialidad).trim().length > 120) return badRequest(res, "El tipo de matrícula y la especialidad admiten hasta 120 caracteres");
+    const pool = await getPool();
+    if (!await matriculaAnticipadaDisponible(pool, institucionId, Number(anioLectivoId))) {
+      return res.status(409).json({ ok: false, code: "MATRICULA_ANTICIPADA_CERRADA", message: "La matrícula anticipada no está habilitada o está fuera del período configurado" });
+    }
+    const student = await pool.request()
+      .input("estudianteId", sql.Int, Number(estudianteId))
+      .input("institucionId", sql.Int, institucionId)
+      .query("SELECT TOP 1 EstudianteId FROM dbo.Estudiante WHERE EstudianteId=@estudianteId AND InstitucionId=@institucionId AND Activo=1");
+    if (!student.recordset.length) return badRequest(res, "El estudiante no existe, está inactivo o pertenece a otro centro educativo");
+    let tipoMatriculaValidado: string | null = null;
+    if (tipoMatricula) {
+      const tipo = await pool.request()
+        .input("institucionId", sql.Int, institucionId)
+        .input("descripcion", sql.NVarChar(120), String(tipoMatricula).trim())
+        .query("SELECT TOP 1 Descripcion FROM dbo.TipoEstudiante WHERE InstitucionId=@institucionId AND Activo=1 AND Descripcion=@descripcion");
+      if (!tipo.recordset.length) return badRequest(res, "Seleccioná un tipo de matrícula activo del catálogo institucional");
+      tipoMatriculaValidado = tipo.recordset[0].Descripcion;
+    }
+    let especialidadValidada: string | null = null;
+    if (especialidad) {
+      const specialty = await pool.request()
+        .input("institucionId", sql.Int, institucionId)
+        .input("descripcion", sql.NVarChar(120), String(especialidad).trim())
+        .query("SELECT TOP 1 Descripcion FROM dbo.Especialidad WHERE InstitucionId=@institucionId AND Activo=1 AND Descripcion=@descripcion");
+      if (!specialty.recordset.length) return badRequest(res, "Seleccioná una especialidad activa del catálogo institucional");
+      especialidadValidada = specialty.recordset[0].Descripcion;
+    }
+    const existing = await pool.request()
+      .input("estudianteId", sql.Int, Number(estudianteId))
+      .input("anioLectivoId", sql.Int, Number(anioLectivoId))
+      .query(`
+        SELECT TOP 1 MatriculaId FROM dbo.Matricula
+        WHERE EstudianteId=@estudianteId AND AnioLectivoId=@anioLectivoId AND Estado=N'Activa'
+        UNION ALL
+        SELECT TOP 1 MatriculaId FROM dbo.MatriculaAnticipada
+        WHERE EstudianteId=@estudianteId AND AnioLectivoId=@anioLectivoId AND Estado<>N'ANULADA'
+      `);
+    if (existing.recordset.length) return res.status(409).json({ ok: false, code: "MATRICULA_ANTICIPADA_DUPLICADA", message: "El estudiante ya tiene una matrícula o pre matrícula para ese año" });
+    const result = await pool.request()
+      .input("institucionId", sql.Int, institucionId)
+      .input("estudianteId", sql.Int, Number(estudianteId))
+      .input("anioLectivoId", sql.Int, Number(anioLectivoId))
+      .input("grado", sql.NVarChar(50), grado || null)
+      .input("seccion", sql.NVarChar(50), seccion || null)
+      .input("tipoMatricula", sql.NVarChar(120), tipoMatriculaValidado)
+      .input("especialidad", sql.NVarChar(120), especialidadValidada)
+      .input("fechaMatricula", sql.Date, getCostaRicaIsoDate())
+      .input("observacion", sql.NVarChar(500), observacion || null)
+      .query(`
+        INSERT INTO dbo.MatriculaAnticipada (InstitucionId, EstudianteId, AnioLectivoId, Grado, Seccion, FechaMatricula, TipoMatricula, Especialidad, Observacion)
+        OUTPUT INSERTED.*
+        VALUES (@institucionId, @estudianteId, @anioLectivoId, @grado, @seccion, @fechaMatricula, @tipoMatricula, @especialidad, @observacion)
+      `);
+    return created(res, result.recordset[0], "Pre matrícula anticipada registrada");
+  } catch (error: any) {
+    console.error("Error al registrar matrícula anticipada:", error);
+    if (error?.number === 2601 || error?.number === 2627) return res.status(409).json({ ok: false, message: "El estudiante ya tiene una matrícula anticipada para ese año" });
+    return res.status(500).json({ ok: false, message: "No se pudo registrar la matrícula anticipada" });
+  }
+});
+
+router.delete("/matriculas-anticipadas/:id", async (req, res) => {
+  try {
+    const institucionId = getInstitutionId(req, res);
+    if (institucionId === null) return;
+    const id = Number(req.params.id);
+    if (!isValidPositiveId(id)) return badRequest(res, "Id inválido");
+    const pool = await getPool();
+    const row = await pool.request().input("id", sql.Int, id).input("institucionId", sql.Int, institucionId)
+      .query("SELECT AnioLectivoId FROM dbo.MatriculaAnticipada WHERE MatriculaAnticipadaId=@id AND InstitucionId=@institucionId AND Estado=N'PENDIENTE'");
+    if (!row.recordset.length) return res.status(404).json({ ok: false, message: "Pre matrícula pendiente no encontrada" });
+    if (!await matriculaAnticipadaDisponible(pool, institucionId, Number(row.recordset[0].AnioLectivoId))) return res.status(409).json({ ok: false, message: "La ventana de matrícula anticipada está cerrada" });
+    await pool.request().input("id", sql.Int, id).query("UPDATE dbo.MatriculaAnticipada SET Estado=N'ANULADA', UpdatedAt=SYSDATETIME() WHERE MatriculaAnticipadaId=@id AND Estado=N'PENDIENTE'");
+    return ok(res, { MatriculaAnticipadaId: id }, "Pre matrícula anulada");
+  } catch (error) {
+    console.error("Error al anular matrícula anticipada:", error);
+    return res.status(500).json({ ok: false, message: "No se pudo anular la pre matrícula" });
+  }
+});
+
 router.get("/matriculas", async (req, res) => {
   try {
     const institucionId = getInstitutionId(req, res);
@@ -5511,25 +5970,42 @@ router.get("/matriculas", async (req, res) => {
           md.JustificacionExcepcion,
           md.CorreoEnvioBoleta,
           md.Observaciones AS ObservacionesDetalle,
+          md.SolicitaBecaTransporte,
+          st.NacionalidadEncargado AS TransporteNacionalidadEncargado,
+          st.GeneroEncargado AS TransporteGeneroEncargado,
+          st.ProvinciaCodigo AS TransporteProvinciaCodigo,
+          st.CantonCodigo AS TransporteCantonCodigo,
+          st.DistritoCodigo AS TransporteDistritoCodigo,
+          st.Poblado AS TransportePoblado,
+          st.DistanciaKm AS TransporteDistanciaKm,
+          st.TransportePublicoAdecuado AS TransportePublicoAdecuado,
+          st.CentroEducativoMasCercano AS TransporteCentroMasCercano,
+          st.EspecialidadTecnica AS TransporteEspecialidadTecnica,
+          st.EspecialidadTecnicaNombre AS TransporteEspecialidadTecnicaNombre,
+          st.MediosTransporteJson AS TransporteMediosJson,
+          st.CostoDiario AS TransporteCostoDiario,
+          e.BecaTransporte AS EstudianteBecaTransporte,
           e.Identificacion,
           e.Nombre,
           e.PrimerApellido,
           e.SegundoApellido,
           e.Adecuacion AS TipoAdecuacion,
-          g.Nombre AS GrupoNombre,
+          COALESCE(NULLIF(g.Nombre, N''), NULLIF(md.SeccionTexto, N''), N'Grupo pendiente de asignar') AS GrupoNombre,
           g.Nivel AS GrupoNivel,
-          g.NivelAcademico AS GrupoNivelAcademico,
-          g.Especialidad AS GrupoEspecialidad,
+          COALESCE(g.NivelAcademico, md.NivelAcademico) AS GrupoNivelAcademico,
+          COALESCE(g.Especialidad, md.Especialidad) AS GrupoEspecialidad,
           a.Nombre AS AnioNombre
         FROM dbo.Matricula m
         INNER JOIN dbo.Estudiante e
           ON e.EstudianteId = m.EstudianteId
-        INNER JOIN dbo.Grupo g
+        LEFT JOIN dbo.Grupo g
           ON g.GrupoId = m.GrupoId
         INNER JOIN dbo.AnioLectivo a
           ON a.AnioLectivoId = m.AnioLectivoId
         LEFT JOIN dbo.MatriculaDetalle md
           ON md.MatriculaId = m.MatriculaId
+        LEFT JOIN dbo.MatriculaSolicitudTransporte st
+          ON st.MatriculaId = m.MatriculaId
         LEFT JOIN dbo.Especialidad esp
           ON esp.EspecialidadId = md.EspecialidadId
         WHERE e.InstitucionId = @institucionId
@@ -5892,15 +6368,15 @@ router.get("/matriculas/:id/detalle", async (req, res) => {
           e.PrimerApellido,
           e.SegundoApellido,
           e.Correo AS CorreoEstudiante,
-          g.Nombre AS GrupoNombre,
+          COALESCE(NULLIF(g.Nombre, N''), NULLIF(md.SeccionTexto, N''), N'Grupo pendiente de asignar') AS GrupoNombre,
           g.Nivel AS GrupoNivel,
-          g.NivelAcademico AS GrupoNivelAcademico,
-          g.Especialidad AS GrupoEspecialidad,
+          COALESCE(g.NivelAcademico, md.NivelAcademico) AS GrupoNivelAcademico,
+          COALESCE(g.Especialidad, md.Especialidad) AS GrupoEspecialidad,
           a.Nombre AS AnioNombre
         FROM dbo.Matricula m
         INNER JOIN dbo.Estudiante e
           ON e.EstudianteId = m.EstudianteId
-        INNER JOIN dbo.Grupo g
+        LEFT JOIN dbo.Grupo g
           ON g.GrupoId = m.GrupoId
         INNER JOIN dbo.AnioLectivo a
           ON a.AnioLectivoId = m.AnioLectivoId
@@ -5928,14 +6404,14 @@ router.get("/matriculas/:id/detalle", async (req, res) => {
           m.AnioLectivoId,
           m.Estado,
           m.FechaMatricula,
-          g.Nombre AS GrupoNombre,
+          COALESCE(NULLIF(g.Nombre, N''), NULLIF(md.SeccionTexto, N''), N'Grupo pendiente de asignar') AS GrupoNombre,
           g.Nivel AS GrupoNivel,
-          g.NivelAcademico,
+          COALESCE(g.NivelAcademico, md.NivelAcademico) AS NivelAcademico,
           md.EsRepitente
         FROM dbo.Matricula m
         INNER JOIN dbo.Estudiante e
           ON e.EstudianteId = m.EstudianteId
-        INNER JOIN dbo.Grupo g
+        LEFT JOIN dbo.Grupo g
           ON g.GrupoId = m.GrupoId
         LEFT JOIN dbo.MatriculaDetalle md
           ON md.MatriculaId = m.MatriculaId
@@ -5971,7 +6447,6 @@ router.post("/matriculas", async (req, res) => {
       estudianteId,
       grupoId,
       anioLectivoId,
-      fechaMatricula,
       observacion,
       tipoMatricula,
       nivelAcademico,
@@ -5983,12 +6458,19 @@ router.post("/matriculas", async (req, res) => {
       permiteExcepcionProgresion,
       justificacionExcepcion,
       correoEnvioBoleta,
-      observacionesDetalle
+      observacionesDetalle,
+      solicitaBecaTransporte,
+      solicitudTransporte
     } = req.body;
 
-    if (!isValidNonNegativeId(estudianteId) || !isValidNonNegativeId(grupoId) || !isValidNonNegativeId(anioLectivoId)) {
-      return badRequest(res, "estudianteId, grupoId y anioLectivoId son obligatorios");
-    }
+    const solicitaTransporte = solicitaBecaTransporte === true;
+    const solicitudTransporteNormalizada = solicitaTransporte ? normalizarSolicitudTransporte(solicitudTransporte) : { data: null as any };
+    if (solicitudTransporteNormalizada.error) return badRequest(res, solicitudTransporteNormalizada.error);
+
+    const grupoIdNum = isValidPositiveId(grupoId) ? Number(grupoId) : null;
+    if (!isValidPositiveId(estudianteId) || !isValidPositiveId(anioLectivoId)) return badRequest(res, "estudianteId y anioLectivoId son obligatorios");
+    const earlyWindow = await matriculaAnticipadaDisponible(transactionPool, institucionId, Number(anioLectivoId));
+    if (!grupoIdNum && !earlyWindow) return badRequest(res, "El grupo es obligatorio fuera del período de matrícula anticipada");
 
     await transaction.begin();
 
@@ -6014,13 +6496,13 @@ router.post("/matriculas", async (req, res) => {
 
     const duplicada = await transaction.request()
       .input("estudianteId", sql.Int, Number(estudianteId))
-      .input("grupoId", sql.Int, Number(grupoId))
+      .input("grupoId", sql.Int, grupoIdNum)
       .input("anioLectivoId", sql.Int, Number(anioLectivoId))
       .query(`
         SELECT TOP 1 MatriculaId, Estado
         FROM dbo.Matricula
         WHERE EstudianteId = @estudianteId
-          AND GrupoId = @grupoId
+          AND ((@grupoId IS NULL AND GrupoId IS NULL) OR GrupoId = @grupoId)
           AND AnioLectivoId = @anioLectivoId
       `);
 
@@ -6044,14 +6526,14 @@ router.post("/matriculas", async (req, res) => {
       });
     }
 
-    const grupoInfo = await getGrupoInfoParaMatricula({
+    const grupoInfo = grupoIdNum ? await getGrupoInfoParaMatricula({
       pool: transaction,
       institucionId,
-      grupoId: Number(grupoId),
+      grupoId: grupoIdNum,
       anioLectivoId: Number(anioLectivoId)
-    });
+    }) : null;
 
-    if (!grupoInfo) {
+    if (grupoIdNum && !grupoInfo) {
       await transaction.rollback();
       return res.status(404).json({
         ok: false,
@@ -6059,6 +6541,19 @@ router.post("/matriculas", async (req, res) => {
         message: "El grupo no existe, no está activo o no pertenece al año lectivo indicado"
       });
     }
+
+    const matriculaAnticipada = await transaction.request()
+      .input("institucionId", sql.Int, institucionId)
+      .input("estudianteId", sql.Int, Number(estudianteId))
+      .input("anioLectivoId", sql.Int, Number(anioLectivoId))
+      .query(`
+        SELECT TOP 1 TipoMatricula, Especialidad
+        FROM dbo.MatriculaAnticipada
+        WHERE InstitucionId=@institucionId AND EstudianteId=@estudianteId AND AnioLectivoId=@anioLectivoId AND Estado=N'PENDIENTE'
+        ORDER BY CreatedAt DESC, MatriculaAnticipadaId DESC
+      `);
+    const tipoMatriculaAplicado = tipoMatricula || matriculaAnticipada.recordset[0]?.TipoMatricula || null;
+    const especialidadAplicada = especialidad || matriculaAnticipada.recordset[0]?.Especialidad || null;
 
     const especialidadInfo = await getEspecialidadInfoParaMatricula({
       pool: transaction,
@@ -6084,7 +6579,7 @@ router.post("/matriculas", async (req, res) => {
 
     const resultadoValidacion = validarProgresionAcademica({
       nivelAnterior: ultimaMatricula?.NivelAcademico ?? null,
-      nivelNuevo: Number(grupoInfo.NivelAcademico || nivelAcademico || 0) || null,
+      nivelNuevo: Number(grupoInfo?.NivelAcademico || nivelAcademico || 0) || null,
       esRepitente: !!esRepitente,
       permiteExcepcionProgresion: !!permiteExcepcionProgresion,
       justificacionExcepcion: justificacionExcepcion || null
@@ -6101,9 +6596,9 @@ router.post("/matriculas", async (req, res) => {
 
     const insertMatricula = await transaction.request()
       .input("estudianteId", sql.Int, Number(estudianteId))
-      .input("grupoId", sql.Int, Number(grupoId))
+      .input("grupoId", sql.Int, grupoIdNum)
       .input("anioLectivoId", sql.Int, Number(anioLectivoId))
-      .input("fechaMatricula", sql.Date, fechaMatricula || null)
+      .input("fechaMatricula", sql.Date, getCostaRicaIsoDate())
       .input("observacion", sql.NVarChar, observacion || null)
       .input("usuarioRegistroId", sql.Int, (req.auth as any)?.usuarioId || (req.auth as any)?.userId || (req.auth as any)?.id || null)
       .query(`
@@ -6125,7 +6620,7 @@ router.post("/matriculas", async (req, res) => {
           @grupoId,
           @anioLectivoId,
           N'Activa',
-          ISNULL(@fechaMatricula, CAST(GETDATE() AS DATE)),
+          @fechaMatricula,
           @observacion,
           @usuarioRegistroId,
           SYSDATETIME()
@@ -6136,11 +6631,11 @@ router.post("/matriculas", async (req, res) => {
 
     await transaction.request()
       .input("matriculaId", sql.Int, matricula.MatriculaId)
-      .input("tipoMatricula", sql.NVarChar, tipoMatricula || null)
-      .input("nivelAcademico", sql.TinyInt, Number(grupoInfo.NivelAcademico || nivelAcademico || 0) || null)
+      .input("tipoMatricula", sql.NVarChar, tipoMatriculaAplicado)
+      .input("nivelAcademico", sql.TinyInt, Number(grupoInfo?.NivelAcademico || nivelAcademico || 0) || null)
       .input("especialidadId", sql.Int, especialidadInfo?.EspecialidadId || null)
-      .input("especialidad", sql.NVarChar, especialidadInfo?.Descripcion || especialidad || grupoInfo.Especialidad || null)
-      .input("seccionTexto", sql.NVarChar, seccionTexto || grupoInfo.GrupoNombre || null)
+      .input("especialidad", sql.NVarChar, especialidadInfo?.Descripcion || especialidadAplicada || grupoInfo?.Especialidad || null)
+      .input("seccionTexto", sql.NVarChar, seccionTexto || grupoInfo?.GrupoNombre || null)
       .input("rutaTransporte", sql.NVarChar, rutaTransporte || null)
       .input("esRepitente", sql.Bit, !!esRepitente)
       .input("permiteExcepcionProgresion", sql.Bit, !!permiteExcepcionProgresion)
@@ -6153,6 +6648,7 @@ router.post("/matriculas", async (req, res) => {
           MatriculaId,
           TipoMatricula,
           NivelAcademico,
+          EspecialidadId,
           Especialidad,
           SeccionTexto,
           RutaTransporte,
@@ -6168,6 +6664,7 @@ router.post("/matriculas", async (req, res) => {
           @matriculaId,
           @tipoMatricula,
           @nivelAcademico,
+          @especialidadId,
           @especialidad,
           @seccionTexto,
           @rutaTransporte,
@@ -6180,13 +6677,26 @@ router.post("/matriculas", async (req, res) => {
         )
       `);
 
+    await guardarSolicitudTransporte(transaction, Number(matricula.MatriculaId), solicitaTransporte, solicitudTransporteNormalizada.data);
+
+    await transaction.request()
+      .input("institucionId", sql.Int, institucionId)
+      .input("estudianteId", sql.Int, Number(estudianteId))
+      .input("anioLectivoId", sql.Int, Number(anioLectivoId))
+      .input("matriculaId", sql.Int, Number(matricula.MatriculaId))
+      .query(`
+        UPDATE dbo.MatriculaAnticipada
+        SET Estado=N'COMPLETADA', MatriculaId=@matriculaId, UpdatedAt=SYSDATETIME()
+        WHERE InstitucionId=@institucionId AND EstudianteId=@estudianteId AND AnioLectivoId=@anioLectivoId AND Estado=N'PENDIENTE'
+      `);
+
     await transaction.commit();
 
     return created(res, {
       ...matricula,
-      NivelAcademico: grupoInfo.NivelAcademico,
-      GrupoNombre: grupoInfo.GrupoNombre,
-      GrupoNivel: grupoInfo.GrupoNivel
+      NivelAcademico: grupoInfo?.NivelAcademico || Number(nivelAcademico) || null,
+      GrupoNombre: grupoInfo?.GrupoNombre || seccionTexto || null,
+      GrupoNivel: grupoInfo?.GrupoNivel || null
     }, "Matrícula creada correctamente");
   } catch (error: any) {
     console.error("Error al crear matrícula:", error);
@@ -6224,7 +6734,6 @@ router.put("/matriculas/:id", async (req, res) => {
       estudianteId,
       grupoId,
       anioLectivoId,
-      fechaMatricula,
       observacion,
       tipoMatricula,
       nivelAcademico,
@@ -6236,16 +6745,23 @@ router.put("/matriculas/:id", async (req, res) => {
       permiteExcepcionProgresion,
       justificacionExcepcion,
       correoEnvioBoleta,
-      observacionesDetalle
+      observacionesDetalle,
+      solicitaBecaTransporte,
+      solicitudTransporte
     } = req.body;
 
     if (!isValidNonNegativeId(id)) {
       return badRequest(res, "Id inválido");
     }
 
-    if (!isValidNonNegativeId(estudianteId) || !isValidNonNegativeId(grupoId) || !isValidNonNegativeId(anioLectivoId)) {
-      return badRequest(res, "estudianteId, grupoId y anioLectivoId son obligatorios");
-    }
+    const solicitaTransporte = solicitaBecaTransporte === true;
+    const solicitudTransporteNormalizada = solicitaTransporte ? normalizarSolicitudTransporte(solicitudTransporte) : { data: null as any };
+    if (solicitudTransporteNormalizada.error) return badRequest(res, solicitudTransporteNormalizada.error);
+
+    const grupoIdNum = isValidPositiveId(grupoId) ? Number(grupoId) : null;
+    if (!isValidPositiveId(estudianteId) || !isValidPositiveId(anioLectivoId)) return badRequest(res, "estudianteId y anioLectivoId son obligatorios");
+    const earlyWindow = await matriculaAnticipadaDisponible(transactionPool, institucionId, Number(anioLectivoId));
+    if (!grupoIdNum && !earlyWindow) return badRequest(res, "El grupo es obligatorio fuera del período de matrícula anticipada");
 
     await ensureMatriculaTrasladoHistorialTable(transactionPool);
     await transaction.begin();
@@ -6273,10 +6789,26 @@ router.put("/matriculas/:id", async (req, res) => {
       });
     }
 
+    const anioActualMatricula = await transaction.request()
+      .input("anioLectivoId", sql.Int, Number(matriculaActual.recordset[0].AnioLectivoId))
+      .input("institucionId", sql.Int, institucionId)
+      .query("SELECT TOP 1 Estado FROM dbo.AnioLectivo WHERE AnioLectivoId=@anioLectivoId AND InstitucionId=@institucionId");
+    const anioOriginalActivo = anioActualMatricula.recordset[0]?.Estado === "Activo";
+    const mismaMatriculaAnticipada = earlyWindow && Number(matriculaActual.recordset[0].AnioLectivoId) === Number(anioLectivoId);
+    if (!anioOriginalActivo && !mismaMatriculaAnticipada) {
+      await transaction.rollback();
+      return res.status(409).json({ ok: false, code: "MATRICULA_HISTORICA_SOLO_LECTURA", message: "La matrícula pertenece a un año inactivo o cerrado y solo se puede consultar." });
+    }
+
+    if (earlyWindow && Number(matriculaActual.recordset[0].AnioLectivoId) !== Number(anioLectivoId)) {
+      await transaction.rollback();
+      return res.status(409).json({ ok: false, code: "MATRICULA_ANTICIPADA_SOLO_MISMO_ANIO", message: "Durante la matrícula anticipada solo se puede actualizar la matrícula de ese mismo año lectivo" });
+    }
+
     const grupoIdAnterior = Number(matriculaActual.recordset[0].GrupoId || 0);
     const estudianteIdAnterior = Number(matriculaActual.recordset[0].EstudianteId || 0);
     const anioLectivoIdAnterior = Number(matriculaActual.recordset[0].AnioLectivoId || 0);
-    const cambioGrupo = Number(grupoId) !== grupoIdAnterior;
+    const cambioGrupo = Number(grupoIdNum || 0) !== grupoIdAnterior;
 
     const activaMismoAnio = await transaction.request()
       .input("estudianteId", sql.Int, Number(estudianteId))
@@ -6302,14 +6834,14 @@ router.put("/matriculas/:id", async (req, res) => {
 
     const duplicada = await transaction.request()
       .input("estudianteId", sql.Int, Number(estudianteId))
-      .input("grupoId", sql.Int, Number(grupoId))
+      .input("grupoId", sql.Int, grupoIdNum)
       .input("anioLectivoId", sql.Int, Number(anioLectivoId))
       .input("id", sql.Int, id)
       .query(`
         SELECT TOP 1 MatriculaId
         FROM dbo.Matricula
         WHERE EstudianteId = @estudianteId
-          AND GrupoId = @grupoId
+          AND ((@grupoId IS NULL AND GrupoId IS NULL) OR GrupoId = @grupoId)
           AND AnioLectivoId = @anioLectivoId
           AND MatriculaId <> @id
       `);
@@ -6323,14 +6855,14 @@ router.put("/matriculas/:id", async (req, res) => {
       });
     }
 
-    const grupoInfo = await getGrupoInfoParaMatricula({
+    const grupoInfo = grupoIdNum ? await getGrupoInfoParaMatricula({
       pool: transaction,
       institucionId,
-      grupoId: Number(grupoId),
+      grupoId: grupoIdNum,
       anioLectivoId: Number(anioLectivoId)
-    });
+    }) : null;
 
-    if (!grupoInfo) {
+    if (grupoIdNum && !grupoInfo) {
       await transaction.rollback();
       return res.status(404).json({
         ok: false,
@@ -6363,7 +6895,7 @@ router.put("/matriculas/:id", async (req, res) => {
 
     const resultadoValidacion = validarProgresionAcademica({
       nivelAnterior: ultimaMatricula?.NivelAcademico ?? null,
-      nivelNuevo: Number(grupoInfo.NivelAcademico || nivelAcademico || 0) || null,
+      nivelNuevo: Number(grupoInfo?.NivelAcademico || nivelAcademico || 0) || null,
       esRepitente: !!esRepitente,
       permiteExcepcionProgresion: !!permiteExcepcionProgresion,
       justificacionExcepcion: justificacionExcepcion || null
@@ -6382,9 +6914,8 @@ router.put("/matriculas/:id", async (req, res) => {
       .input("id", sql.Int, id)
       .input("institucionId", sql.Int, institucionId)
       .input("estudianteId", sql.Int, Number(estudianteId))
-      .input("grupoId", sql.Int, Number(grupoId))
+      .input("grupoId", sql.Int, grupoIdNum)
       .input("anioLectivoId", sql.Int, Number(anioLectivoId))
-      .input("fechaMatricula", sql.Date, fechaMatricula || null)
       .input("observacion", sql.NVarChar, observacion || null)
       .input("usuarioActualizaId", sql.Int, usuarioTrasladoId)
       .query(`
@@ -6393,7 +6924,6 @@ router.put("/matriculas/:id", async (req, res) => {
           EstudianteId = @estudianteId,
           GrupoId = @grupoId,
           AnioLectivoId = @anioLectivoId,
-          FechaMatricula = ISNULL(@fechaMatricula, FechaMatricula),
           Observacion = @observacion,
           UsuarioActualizaId = @usuarioActualizaId,
           UpdatedAt = SYSDATETIME()
@@ -6519,9 +7049,9 @@ router.put("/matriculas/:id", async (req, res) => {
       await transaction.request()
         .input("matriculaId", sql.Int, id)
         .input("tipoMatricula", sql.NVarChar, tipoMatricula || null)
-        .input("nivelAcademico", sql.TinyInt, Number(grupoInfo.NivelAcademico || nivelAcademico || 0) || null)
-        .input("especialidad", sql.NVarChar, especialidad || grupoInfo.Especialidad || null)
-        .input("seccionTexto", sql.NVarChar, seccionTexto || grupoInfo.GrupoNombre || null)
+        .input("nivelAcademico", sql.TinyInt, Number(grupoInfo?.NivelAcademico || nivelAcademico || 0) || null)
+        .input("especialidad", sql.NVarChar, especialidad || grupoInfo?.Especialidad || null)
+        .input("seccionTexto", sql.NVarChar, seccionTexto || grupoInfo?.GrupoNombre || null)
         .input("rutaTransporte", sql.NVarChar, rutaTransporte || null)
         .input("esRepitente", sql.Bit, !!esRepitente)
         .input("permiteExcepcionProgresion", sql.Bit, !!permiteExcepcionProgresion)
@@ -6549,9 +7079,9 @@ router.put("/matriculas/:id", async (req, res) => {
       await transaction.request()
         .input("matriculaId", sql.Int, id)
         .input("tipoMatricula", sql.NVarChar, tipoMatricula || null)
-        .input("nivelAcademico", sql.TinyInt, Number(grupoInfo.NivelAcademico || nivelAcademico || 0) || null)
-        .input("especialidad", sql.NVarChar, especialidad || grupoInfo.Especialidad || null)
-        .input("seccionTexto", sql.NVarChar, seccionTexto || grupoInfo.GrupoNombre || null)
+        .input("nivelAcademico", sql.TinyInt, Number(grupoInfo?.NivelAcademico || nivelAcademico || 0) || null)
+        .input("especialidad", sql.NVarChar, especialidad || grupoInfo?.Especialidad || null)
+        .input("seccionTexto", sql.NVarChar, seccionTexto || grupoInfo?.GrupoNombre || null)
         .input("rutaTransporte", sql.NVarChar, rutaTransporte || null)
         .input("esRepitente", sql.Bit, !!esRepitente)
         .input("permiteExcepcionProgresion", sql.Bit, !!permiteExcepcionProgresion)
@@ -6594,6 +7124,7 @@ router.put("/matriculas/:id", async (req, res) => {
         `);
     }
 
+    await guardarSolicitudTransporte(transaction, id, solicitaTransporte, solicitudTransporteNormalizada.data);
     await transaction.commit();
 
     return ok(res, updateMatricula.recordset[0], "Matrícula actualizada correctamente");
@@ -7057,10 +7588,10 @@ router.post("/sustituciones-profesor", async (req, res) => {
       .query(`
         SELECT u.UsuarioId
         FROM dbo.Usuario u
-        INNER JOIN dbo.UsuarioRol ur ON ur.UsuarioId = u.UsuarioId AND ur.Activo = 1
+        INNER JOIN dbo.UsuarioInstitucion ui ON ui.UsuarioId = u.UsuarioId AND ui.InstitucionId = @institucionId AND ui.Activo = 1
+        INNER JOIN dbo.UsuarioInstitucionRol ur ON ur.UsuarioInstitucionId = ui.UsuarioInstitucionId AND ur.Activo = 1
         INNER JOIN dbo.Rol r ON r.RolId = ur.RolId
-        WHERE u.InstitucionId = @institucionId
-          AND u.Activo = 1
+        WHERE u.Activo = 1
           AND u.UsuarioId IN (@titularId, @sustitutoId)
           AND r.Nombre IN (N'PROFESOR', N'PROFESOR_GUIA')
         GROUP BY u.UsuarioId
@@ -7687,13 +8218,16 @@ async function validateProfeGuia12Input(pool: any, institucionId: number, payloa
     .query(`
       SELECT TOP 1 u.UsuarioId
       FROM dbo.Usuario u
-      INNER JOIN dbo.UsuarioRol ur
-        ON ur.UsuarioId = u.UsuarioId
+      INNER JOIN dbo.UsuarioInstitucion ui
+        ON ui.UsuarioId = u.UsuarioId
+       AND ui.InstitucionId = @institucionId
+       AND ui.Activo = 1
+      INNER JOIN dbo.UsuarioInstitucionRol ur
+        ON ur.UsuarioInstitucionId = ui.UsuarioInstitucionId
        AND ur.Activo = 1
       INNER JOIN dbo.Rol r
         ON r.RolId = ur.RolId
-      WHERE u.InstitucionId = @institucionId
-        AND u.UsuarioId = @usuarioId
+      WHERE u.UsuarioId = @usuarioId
         AND u.Activo = 1
         AND r.Nombre IN (N'PROFESOR', N'PROFESOR_GUIA')
     `);
@@ -10381,15 +10915,21 @@ async function resolveDocenteImport(pool: any, institucionId: number, row: any) 
     .query(`
       SELECT TOP 1 u.UsuarioId, u.Correo, u.Nombre, u.PrimerApellido, u.SegundoApellido
       FROM dbo.Usuario u
-      WHERE u.InstitucionId = @institucionId
-        AND u.Activo = 1
+      WHERE u.Activo = 1
+        AND EXISTS (
+          SELECT 1 FROM dbo.UsuarioInstitucion ui
+          WHERE ui.UsuarioId = u.UsuarioId AND ui.InstitucionId = @institucionId AND ui.Activo = 1
+        )
         AND EXISTS (
           SELECT 1
-          FROM dbo.UsuarioRol ur
+          FROM dbo.UsuarioInstitucion ui
+          INNER JOIN dbo.UsuarioInstitucionRol ur ON ur.UsuarioInstitucionId = ui.UsuarioInstitucionId
           INNER JOIN dbo.Rol r
             ON r.RolId = ur.RolId
-          WHERE ur.UsuarioId = u.UsuarioId
+          WHERE ui.UsuarioId = u.UsuarioId
             AND ur.Activo = 1
+            AND ui.InstitucionId = @institucionId
+            AND ui.Activo = 1
             AND r.Nombre IN (N'PROFESOR', N'PROFESOR_GUIA')
         )
         AND (

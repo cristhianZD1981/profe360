@@ -21,7 +21,6 @@ type Student = {
   Telefono: string | null;
   TipoEstudianteId?: number | null;
   TipoEstudianteDescripcion?: string | null;
-  Repitente?: boolean | null;
   Refugiado?: boolean | null;
   NivelFuncionamiento: string | null;
   FotoUrl: string | null;
@@ -257,7 +256,6 @@ const initialForm = {
   sexo: "",
   fotoUrl: "",
   nacionalidad: "",
-  repitente: false,
   refugiado: false,
   tieneAdecuacion: false,
   adecuacion: "",
@@ -953,7 +951,6 @@ export default function EstudiantesPage() {
         sexo: form.sexo || null,
         fotoUrl: form.fotoUrl || null,
         nacionalidad: form.nacionalidad || null,
-        repitente: !!form.repitente,
         refugiado: !!form.refugiado,
         tieneAdecuacion: !!form.tieneAdecuacion,
         adecuacion: form.tieneAdecuacion ? form.adecuacion || null : null,
@@ -1041,7 +1038,6 @@ export default function EstudiantesPage() {
         sexo: estudiante?.Sexo || "",
         fotoUrl: estudiante?.FotoUrl || "",
         nacionalidad: estudiante?.Nacionalidad || "",
-        repitente: !!estudiante?.Repitente,
         refugiado: !!estudiante?.Refugiado,
         tieneAdecuacion: tieneAdecuacionActual,
         adecuacion: tieneAdecuacionActual ? adecuacionActual : "",
@@ -1767,15 +1763,6 @@ export default function EstudiantesPage() {
                 value={form.telefono}
                 onChange={(e) => setForm({ ...form, telefono: normalizePhoneForInput(e.target.value) })}
               />
-            </label>
-
-            <label style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700 }}>
-              <input
-                type="checkbox"
-                checked={!!form.repitente}
-                onChange={(e) => setForm({ ...form, repitente: e.target.checked })}
-              />
-              Repitente
             </label>
 
             <label style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700 }}>
@@ -2621,7 +2608,6 @@ export default function EstudiantesPage() {
                               <div><strong>Tipo de identificación:</strong> {detalleEstudiante.TipoIdentificacion || ""}</div>
                               <div><strong>Sexo:</strong> {detalleEstudiante.Sexo || ""}</div>
                               <div><strong>Nacionalidad:</strong> {detalleEstudiante.Nacionalidad || ""}</div>
-                              <div><strong>Repitente:</strong> {detalleEstudiante.Repitente ? "Sí" : "No"}</div>
                               <div><strong>Refugiado:</strong> {detalleEstudiante.Refugiado ? "Sí" : "No"}</div>
                               <div><strong>Tipo de estudiante:</strong> {detalleEstudiante.TipoEstudianteDescripcion || ""}</div>
                               <div><strong>Adecuación:</strong> {detalleEstudiante.Adecuacion || ""}</div>

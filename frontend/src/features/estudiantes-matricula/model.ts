@@ -8,13 +8,37 @@ const comparable = (value: unknown) => asText(value).normalize("NFD").replace(/[
 export const validAdecuacion = (value: unknown) => !!comparable(value) && !["regular", "sin adecuacion", "seleccione", "no"].includes(comparable(value));
 
 export const studentTextKeys = ["identificacion", "nombre", "primerApellido", "segundoApellido", "fechaNacimiento", "tipoIdentificacion", "correo", "telefono", "tipoEstudianteId", "rutaTransporteId", "sexo", "fotoUrl", "nacionalidad", "adecuacion", "nivelFuncionamiento", "discapacidad", "tipoDiscapacidad", "enfermedad", "rutaTransporteHabitual", "observaciones", "observacionMedica"] as const;
-export const studentFlagKeys = ["autorizaWhatsAppEncargado", "repitente", "refugiado", "becaTransporte", "tieneAdecuacion"] as const;
+export const studentFlagKeys = ["autorizaWhatsAppEncargado", "refugiado", "becaTransporte", "tieneAdecuacion"] as const;
 export type StudentForm = Record<typeof studentTextKeys[number], string> & Record<typeof studentFlagKeys[number], boolean> & { aceptaWhatsAppEstudiante: boolean | null };
 export const guardianTextKeys = ["tipoEncargado", "titulo", "identificacion", "nombre", "primerApellido", "segundoApellido", "correo", "telefono", "telefonoSecundario", "direccionExacta", "parentesco"] as const;
 export const guardianFlagKeys = ["viveConEstudiante", "esPrincipal", "aceptaWhatsApp", "aceptaCorreo"] as const;
 export type GuardianForm = Record<typeof guardianTextKeys[number], string> & Record<typeof guardianFlagKeys[number], boolean>;
 export const enrollmentTextKeys = ["anioLectivoId", "grupoId", "fechaMatricula", "observacion", "tipoMatricula", "nivelAcademico", "especialidadId", "especialidad", "seccionTexto", "rutaTransporte", "correoEnvioBoleta"] as const;
-export type EnrollmentForm = Record<typeof enrollmentTextKeys[number], string>;
+export const transportModeOptions = [
+  { code: "AUTOBUS_CONTRATADO", label: "Autobús o microbús contratado" },
+  { code: "TAXI_FORMAL", label: "Taxi formal (en casos especiales)" },
+  { code: "CABOTAJE_MENOR", label: "Cabotaje menor (lancha)" },
+  { code: "AUTOBUS_PUBLICO", label: "Autobús transporte público" },
+  { code: "CABOTAJE_MAYOR", label: "Cabotaje mayor (ferry)" },
+  { code: "VEHICULO_4X4", label: "Vehículo 4x4 legalizado por MOPT (casos excepcionales)" }
+] as const;
+export type EnrollmentForm = Record<typeof enrollmentTextKeys[number], string> & {
+  esRepitente: boolean;
+  solicitaBecaTransporte: boolean;
+  transporteNacionalidadEncargado: string;
+  transporteGeneroEncargado: string;
+  transporteProvinciaCodigo: string;
+  transporteCantonCodigo: string;
+  transporteDistritoCodigo: string;
+  transportePoblado: string;
+  transporteDistanciaKm: string;
+  transportePublicoAdecuado: string;
+  transporteCentroMasCercano: string;
+  transporteEspecialidadTecnica: string;
+  transporteEspecialidadTecnicaNombre: string;
+  transporteMedios: string[];
+  transporteCostoDiario: string;
+};
 const capitalized = (key: string) => key.charAt(0).toUpperCase() + key.slice(1);
 export function phoneDraft(value: unknown) {
   const phone = asText(value).trim();
@@ -64,7 +88,27 @@ export function guardiansForm(records: RecordData[] = []): GuardianForm[] {
 }
 
 export function enrollmentForm(record: RecordData = {}, year = "", today = ""): EnrollmentForm {
-  const form = Object.fromEntries(enrollmentTextKeys.map(key => [key, asText(record[capitalized(key)])])) as EnrollmentForm;
+  const form = Object.fromEntries(enrollmentTextKeys.map(key => [key, asText(record[capitalized(key)])])) as unknown as EnrollmentForm;
+  form.esRepitente = asFlag(record.EsRepitente);
+  form.solicitaBecaTransporte = asFlag(record.SolicitaBecaTransporte);
+  form.transporteNacionalidadEncargado = asText(record.TransporteNacionalidadEncargado);
+  form.transporteGeneroEncargado = asText(record.TransporteGeneroEncargado);
+  form.transporteProvinciaCodigo = asText(record.TransporteProvinciaCodigo);
+  form.transporteCantonCodigo = asText(record.TransporteCantonCodigo);
+  form.transporteDistritoCodigo = asText(record.TransporteDistritoCodigo);
+  form.transportePoblado = asText(record.TransportePoblado);
+  form.transporteDistanciaKm = asText(record.TransporteDistanciaKm);
+  form.transportePublicoAdecuado = record.TransportePublicoAdecuado == null ? "" : asFlag(record.TransportePublicoAdecuado) ? "true" : "false";
+  form.transporteCentroMasCercano = record.TransporteCentroMasCercano == null ? "" : asFlag(record.TransporteCentroMasCercano) ? "true" : "false";
+  form.transporteEspecialidadTecnica = record.TransporteEspecialidadTecnica == null ? "" : asFlag(record.TransporteEspecialidadTecnica) ? "true" : "false";
+  form.transporteEspecialidadTecnicaNombre = asText(record.TransporteEspecialidadTecnicaNombre || record.Especialidad || record.GrupoEspecialidad);
+  form.transporteMedios = (() => {
+    try {
+      const value = JSON.parse(asText(record.TransporteMediosJson || "[]"));
+      return Array.isArray(value) ? value.map(asText) : [];
+    } catch { return []; }
+  })();
+  form.transporteCostoDiario = asText(record.TransporteCostoDiario);
   form.anioLectivoId ||= year;
   form.fechaMatricula = asDate(record.FechaMatricula) || today;
   form.nivelAcademico ||= asText(record.GrupoNivelAcademico);
@@ -98,10 +142,26 @@ export function studentPayload(form: StudentForm, guardians: GuardianForm[]) {
 }
 
 export function enrollmentPayload(form: EnrollmentForm, studentId: number) {
-  return { ...form, estudianteId: studentId, anioLectivoId: Number(form.anioLectivoId), grupoId: Number(form.grupoId),
+  return { ...form, estudianteId: studentId, anioLectivoId: Number(form.anioLectivoId), grupoId: Number(form.grupoId) || null,
     nivelAcademico: Number(form.nivelAcademico) || null, especialidadId: Number(form.especialidadId) || null,
     fechaMatricula: form.fechaMatricula || null, correoEnvioBoleta: form.correoEnvioBoleta.trim() || null,
-    observacionesDetalle: form.observacion.trim() || null, esRepitente: false, permiteExcepcionProgresion: false, justificacionExcepcion: null };
+    observacionesDetalle: form.observacion.trim() || null, esRepitente: form.esRepitente, solicitaBecaTransporte: form.solicitaBecaTransporte,
+    solicitudTransporte: form.solicitaBecaTransporte ? {
+      nacionalidadEncargado: form.transporteNacionalidadEncargado.trim(),
+      generoEncargado: form.transporteGeneroEncargado,
+      provinciaCodigo: Number(form.transporteProvinciaCodigo),
+      cantonCodigo: Number(form.transporteCantonCodigo),
+      distritoCodigo: Number(form.transporteDistritoCodigo),
+      poblado: form.transportePoblado.trim() || null,
+      distanciaKm: Number(form.transporteDistanciaKm),
+      transportePublicoAdecuado: form.transportePublicoAdecuado === "true",
+      centroEducativoMasCercano: form.transporteCentroMasCercano === "true",
+      especialidadTecnica: form.transporteEspecialidadTecnica === "true",
+      especialidadTecnicaNombre: form.transporteEspecialidadTecnica === "true" ? form.transporteEspecialidadTecnicaNombre.trim() || null : null,
+      mediosTransporte: [...new Set(form.transporteMedios)],
+      costoDiario: Number(form.transporteCostoDiario)
+    } : null,
+    permiteExcepcionProgresion: false, justificacionExcepcion: null };
 }
 
 export function transportDescription(student: StudentForm, routes: RecordData[]) {

@@ -12,7 +12,17 @@ router.get("/resumen", async (req, res) => {
   const q = (query: string) => pool.request().input("institucionId", sql.Int, institucionId).query(query);
 
   const [users, students, grupos, enviosReporte, enviosBoleta] = await Promise.all([
-    q(`SELECT COUNT(*) total FROM dbo.Usuario WHERE @institucionId IS NULL OR InstitucionId = @institucionId`),
+    q(`
+      SELECT COUNT(*) total
+      FROM dbo.Usuario u
+      WHERE @institucionId IS NULL
+        OR EXISTS (
+          SELECT 1 FROM dbo.UsuarioInstitucion ui
+          WHERE ui.UsuarioId = u.UsuarioId
+            AND ui.InstitucionId = @institucionId
+            AND ui.Activo = 1
+        )
+    `),
     q(`SELECT COUNT(*) total FROM dbo.Estudiante WHERE @institucionId IS NULL OR InstitucionId = @institucionId`),
     q(`SELECT COUNT(*) total FROM dbo.Grupo WHERE @institucionId IS NULL OR InstitucionId = @institucionId`),
     q(`

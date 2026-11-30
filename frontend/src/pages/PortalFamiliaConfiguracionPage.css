@@ -1,0 +1,325 @@
+.portal-family-config-page {
+  display: grid;
+  gap: 16px;
+  width: min(100%, 1600px);
+  margin: 0 auto;
+  padding: 8px 0 28px;
+  color: #0f172a;
+}
+
+.portal-family-config-page .pfc-card {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 5px 18px rgba(15, 23, 42, 0.08);
+}
+
+.portal-family-config-page .pfc-card h1,
+.portal-family-config-page .pfc-card h2,
+.portal-family-config-page .pfc-card strong {
+  color: #0f172a !important;
+}
+
+.portal-family-config-page .pfc-card p {
+  color: #334155 !important;
+}
+
+.portal-family-config-page .pfc-eyebrow {
+  color: #0f766e !important;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.portal-family-config-page .pfc-option-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.portal-family-config-page .pfc-option-row {
+  display: grid !important;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #0f172a !important;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.portal-family-config-page .pfc-option-row:hover {
+  border-color: #0f766e;
+  background: #f0fdfa;
+  box-shadow: 0 2px 8px rgba(15, 118, 110, 0.12);
+}
+
+.portal-family-config-page .pfc-option-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+  color: #0f172a !important;
+}
+
+.portal-family-config-page .pfc-option-copy strong {
+  flex: 0 0 auto;
+  font-size: 14px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.portal-family-config-page .pfc-option-copy small {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: #334155 !important;
+  font-size: 13px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.portal-family-config-page input[type="checkbox"] {
+  width: 18px !important;
+  min-width: 18px !important;
+  max-width: 18px !important;
+  height: 18px !important;
+  min-height: 18px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 1px solid #64748b;
+  border-radius: 4px;
+  accent-color: #0f766e;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.portal-family-config-page input[type="checkbox"]:focus-visible {
+  outline: 3px solid rgba(13, 148, 136, 0.32);
+  outline-offset: 2px;
+}
+
+.portal-family-config-page input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+}
+
+.portal-family-config-page .pfc-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 76px;
+  padding: 4px 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #334155 !important;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.portal-family-config-page .pfc-status.is-active {
+  border-color: #86efac;
+  background: #dcfce7;
+  color: #166534 !important;
+}
+
+.portal-family-config-page .pfc-rubric-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.portal-family-config-page .pfc-period-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.portal-family-config-page .pfc-period-card {
+  display: flex !important;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 13px 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #0f172a !important;
+  cursor: pointer;
+}
+
+.portal-family-config-page .pfc-period-card:hover {
+  border-color: #0f766e;
+  background: #f0fdfa;
+}
+
+.portal-family-config-page .pfc-period-card strong {
+  flex: 1 1 auto;
+  color: #0f172a !important;
+}
+
+.portal-family-config-page .pfc-rubric-card {
+  display: flex !important;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 13px 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #0f172a !important;
+  cursor: pointer;
+}
+
+.portal-family-config-page .pfc-rubric-card:hover:not(.is-disabled) {
+  border-color: #0f766e;
+  background: #f0fdfa;
+}
+
+.portal-family-config-page .pfc-rubric-card.is-disabled {
+  background: #f1f5f9;
+  cursor: not-allowed;
+}
+
+.portal-family-config-page .pfc-rubric-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+
+.portal-family-config-page .pfc-rubric-name strong {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.portal-family-config-page .pfc-rubric-card .pfc-status {
+  min-width: 66px;
+  font-size: 10px;
+}
+
+.portal-family-config-page .pfc-access-card.is-enabled {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.portal-family-config-page .pfc-access-card.is-disabled {
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+
+.portal-family-config-page .pfc-access-row {
+  display: flex !important;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  color: #0f172a !important;
+  cursor: pointer;
+}
+
+.portal-family-config-page .pfc-access-row strong {
+  color: #0f172a !important;
+}
+
+.portal-family-config-page .pfc-notice {
+  padding: 12px 15px;
+  border-radius: 10px;
+  font-weight: 700;
+}
+
+.portal-family-config-page .pfc-notice.is-error {
+  border: 1px solid #fca5a5;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.portal-family-config-page .pfc-notice.is-success {
+  border: 1px solid #86efac;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.portal-family-config-page .pfc-save-button {
+  min-height: 44px;
+  padding: 10px 20px;
+  border: 0;
+  border-radius: 10px;
+  background: #0f766e;
+  color: #ffffff !important;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.portal-family-config-page .pfc-save-button:hover:not(:disabled) {
+  background: #115e59;
+}
+
+.portal-family-config-page .pfc-save-button:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+@media (max-width: 760px) {
+  .portal-family-config-page .pfc-rubric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .portal-family-config-page .pfc-period-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .portal-family-config-page .pfc-card {
+    padding: 16px 14px;
+  }
+
+  .portal-family-config-page .pfc-option-row {
+    grid-template-columns: 22px minmax(0, 1fr);
+    align-items: start;
+    gap: 9px 10px;
+    padding: 12px;
+  }
+
+  .portal-family-config-page .pfc-option-copy {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+
+  .portal-family-config-page .pfc-option-copy strong,
+  .portal-family-config-page .pfc-option-copy small {
+    white-space: normal;
+  }
+
+  .portal-family-config-page .pfc-option-copy small {
+    overflow: visible;
+  }
+
+  .portal-family-config-page .pfc-option-row > .pfc-status {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .portal-family-config-page .pfc-rubric-grid {
+    grid-template-columns: 1fr;
+  }
+}

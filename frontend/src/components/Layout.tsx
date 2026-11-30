@@ -35,6 +35,7 @@ const PARAMETRIZACIONES_ROLES = ["SUPER_ADMIN"];
 
 const items: MenuItem[] = [
   { label: "Dashboard", path: "/" },
+  { label: "Portal del estudiante", path: "/portal-familia", allowedRoles: ["PADRE_FAMILIA"] },
   {
     label: "Instituciones",
     path: "/instituciones",
@@ -48,6 +49,11 @@ const items: MenuItem[] = [
   {
     label: "Usuarios",
     path: "/usuarios",
+    allowedRoles: ADMINISTRATIVO_ROLES
+  },
+  {
+    label: "Portal familia",
+    path: "/portal-familia-configuracion",
     allowedRoles: ADMINISTRATIVO_ROLES
   },
   { label: "Estudiantes", path: "/estudiantes", allowedRoles: SUPER_ADMIN_ROLES },
@@ -105,6 +111,8 @@ function hasAccess(item: MenuItem, roles: string[]) {
 function getMenuIcon(path: string) {
   const icons: Record<string, string> = {
     "/": "▦",
+    "/portal-familia": "♙",
+    "/portal-familia-configuracion": "⚙",
     "/instituciones": "▤",
     "/administrativo": "▣",
     "/usuarios": "♙",
@@ -123,7 +131,7 @@ function getMenuIcon(path: string) {
 }
 
 export default function Layout() {
-  const { user, logout, setUser } = useAuth();
+  const { user, logout, setUser, switchContext } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const adminMenuRef = useRef<HTMLDivElement | null>(null);
@@ -135,6 +143,8 @@ export default function Layout() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [message, setMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
+  const [institutionError, setInstitutionError] = useState("");
+  const [switchingInstitution, setSwitchingInstitution] = useState(false);
   const [loading, setLoading] = useState(false);
   const [sidebarPinned, setSidebarPinned] = useState(() => {
     try {
@@ -174,6 +184,23 @@ export default function Layout() {
     () => GESTION_PROFE_ROLES.some((role) => roles.map(normalizeRole).includes(normalizeRole(role))),
     [roles]
   );
+  const contextos = user?.contextos || [];
+  const contextKey = (context: { institucionId: number | null; rolActivo: string }) =>
+    `${context.institucionId == null ? "global" : context.institucionId}::${context.rolActivo}`;
+  const canSwitchContext = contextos.length > 1;
+
+  async function handleSwitchContext(contextKeySelected: string) {
+    const context = contextos.find((item) => contextKey(item) === contextKeySelected);
+    if (!context || contextKey(context) === contextKey({ institucionId: user?.institucionId ?? null, rolActivo: user?.rolActivo || user?.roles?.[0] || "" })) return;
+    setInstitutionError("");
+    setSwitchingInstitution(true);
+    try {
+      await switchContext(context.institucionId, context.rolActivo);
+    } catch (error: any) {
+      setInstitutionError(error?.response?.data?.message || error?.message || "No se pudo cambiar el centro y rol");
+      setSwitchingInstitution(false);
+    }
+  }
 
   useEffect(() => {
     function handlePointerDown(event: MouseEvent) {
@@ -200,6 +227,7 @@ export default function Layout() {
   function renderMenuItem(item: MenuItem) {
     const allowed = hasAccess(item, roles);
     if (!allowed) return null;
+    if (item.path === "/" && roles.some((role) => normalizeRole(role) === "PADRE_FAMILIA")) return null;
 
     const linkClassName = ({ isActive }: { isActive: boolean }) =>
       `menu-link ${isActive ? "active" : ""}`;
@@ -388,6 +416,24 @@ export default function Layout() {
           </div>
 
           <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", position: "relative" }} ref={adminMenuRef}>
+            {canSwitchContext ? (
+              <label style={{ display: "grid", gap: "3px", color: "#fff", fontSize: "12px", fontWeight: 700 }}>
+                {switchingInstitution ? "Cambiando contexto..." : "Centro educativo y rol"}
+                <select
+                  value={contextKey({ institucionId: user?.institucionId ?? null, rolActivo: user?.rolActivo || user?.roles?.[0] || "" })}
+                  disabled={switchingInstitution}
+                  onChange={(event) => void handleSwitchContext(event.target.value)}
+                  style={{ minWidth: "210px", borderRadius: "8px", padding: "8px 10px" }}
+                >
+                  {contextos.map((item) => (
+                    <option key={contextKey(item)} value={contextKey(item)}>
+                      {item.institucionNombreComercial || item.institucionNombre || (item.rolActivo === "SUPER_ADMIN" ? "Acceso global" : `Centro ${item.institucionId}`)} — {item.rolActivo}
+                    </option>
+                  ))}
+                </select>
+                {institutionError ? <span style={{ color: "#fecaca", maxWidth: "220px" }}>{institutionError}</span> : null}
+              </label>
+            ) : null}
             {canSeeAdminMenu ? (
               <div style={{ position: "relative" }}>
                 <button

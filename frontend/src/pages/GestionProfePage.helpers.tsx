@@ -108,6 +108,8 @@ export type ApoyoEducativoInformeItem = {
   InformeNombre?: string | null;
   InformeGeneradoAt?: string | null;
   PlantillaNombre?: string | null;
+  EstudianteNombre?: string | null;
+  Seccion?: string | null;
 };
 
 export type Plantilla = {

@@ -3,7 +3,7 @@ import { Router } from "express";
 import multer from "multer";
 import * as XLSX from "xlsx";
 import ExcelJS from "exceljs";
-import { applyInstitutionScope, requireAuth, requireRoles } from "../../middlewares/auth.middleware";
+import { applyInstitutionScope, invalidateInstitutionAccessCache, requireAuth, requireRoles } from "../../middlewares/auth.middleware";
 import { getPool, sql } from "../../config/database";
 import { ok, created, badRequest } from "../../utils/http";
 import { hashPassword } from "../../utils/password";
@@ -165,6 +165,41 @@ async function ensureParentPortalUser(params: { transaction: any; institucionId:
             AND RolId = @rolId
         END
       `);
+    await transaction.request()
+      .input("usuarioId", sql.Int, row.UsuarioId)
+      .input("institucionId", sql.Int, institucionId)
+      .input("rolId", sql.Int, rolId)
+      .query(`
+        DECLARE @membershipId INT;
+        SELECT @membershipId = UsuarioInstitucionId
+        FROM dbo.UsuarioInstitucion
+        WHERE UsuarioId = @usuarioId AND InstitucionId = @institucionId;
+
+        IF @membershipId IS NULL
+        BEGIN
+          INSERT INTO dbo.UsuarioInstitucion (UsuarioId, InstitucionId, Activo)
+          VALUES (@usuarioId, @institucionId, 1);
+          SET @membershipId = SCOPE_IDENTITY();
+        END
+        ELSE
+        BEGIN
+          UPDATE dbo.UsuarioInstitucion
+          SET Activo = 1, UpdatedAt = SYSDATETIME()
+          WHERE UsuarioInstitucionId = @membershipId;
+        END;
+
+        IF NOT EXISTS (
+          SELECT 1 FROM dbo.UsuarioInstitucionRol
+          WHERE UsuarioInstitucionId = @membershipId AND RolId = @rolId
+        )
+          INSERT INTO dbo.UsuarioInstitucionRol (UsuarioInstitucionId, RolId, Activo)
+          VALUES (@membershipId, @rolId, 1);
+        ELSE
+          UPDATE dbo.UsuarioInstitucionRol
+          SET Activo = 1
+          WHERE UsuarioInstitucionId = @membershipId AND RolId = @rolId;
+      `);
+    invalidateInstitutionAccessCache(Number(row.UsuarioId), institucionId);
     return row.UsuarioId;
   }
 
@@ -191,6 +226,19 @@ async function ensureParentPortalUser(params: { transaction: any; institucionId:
       INSERT INTO dbo.UsuarioRol (UsuarioId, RolId, Activo)
       VALUES (@usuarioId, @rolId, 1)
     `);
+  await transaction.request()
+    .input("usuarioId", sql.Int, usuarioId)
+    .input("institucionId", sql.Int, institucionId)
+    .input("rolId", sql.Int, rolId)
+    .query(`
+      DECLARE @membershipId INT;
+      INSERT INTO dbo.UsuarioInstitucion (UsuarioId, InstitucionId, Activo)
+      VALUES (@usuarioId, @institucionId, 1);
+      SET @membershipId = SCOPE_IDENTITY();
+      INSERT INTO dbo.UsuarioInstitucionRol (UsuarioInstitucionId, RolId, Activo)
+      VALUES (@membershipId, @rolId, 1);
+    `);
+  invalidateInstitutionAccessCache(Number(usuarioId), institucionId);
   return usuarioId;
 }
 
@@ -521,6 +569,7 @@ async function createStudentWithTransaction(params: {
     movimiento,
     encargados = []
   } = payload;
+  const repitenteWasProvided = Object.prototype.hasOwnProperty.call(payload, "repitente");
   const permisoError = validarPermisoEstudiante(aceptaWhatsAppEstudiante, fechaNacimiento);
   if (permisoError) throw new Error(permisoError);
   const tipoEstudianteIdResolved = await resolveTipoEstudianteId(transaction, institucionId, tipoEstudianteId);
@@ -692,7 +741,7 @@ async function createStudentWithTransaction(params: {
     institucionId,
     estudianteId: estudiante.EstudianteId,
     especialidad,
-    repitente: !!repitente
+    repitente: repitenteWasProvided ? !!repitente : undefined
   });
 
   await ensureParentPortalUser({
@@ -769,6 +818,7 @@ async function importStudentWithTransaction(params: {
     movimiento,
     encargados = []
   } = payload;
+  const repitenteWasProvided = Object.prototype.hasOwnProperty.call(payload, "repitente");
   const tipoEstudianteIdResolved = await resolveTipoEstudianteId(transaction, institucionId, tipoEstudianteId);
   const rutaTransporteIdResolved = await resolveRutaTransporteId(transaction, institucionId, rutaTransporteId);
   const tieneAdecuacionNormalizada = !!tieneAdecuacion && isValidAdecuacionValue(adecuacion);
@@ -797,7 +847,7 @@ async function importStudentWithTransaction(params: {
     .input("tipoEstudianteId", sql.Int, tipoEstudianteIdResolved)
     .input("rutaTransporteId", sql.Int, rutaTransporteIdResolved)
     .input("autorizaWhatsAppEncargado", sql.Bit, !!autorizaWhatsAppEncargado)
-    .input("repitente", sql.Bit, !!repitente)
+    .input("repitente", sql.Bit, repitenteWasProvided ? !!repitente : null)
     .input("refugiado", sql.Bit, !!refugiado)
     .input("becaTransporte", sql.Bit, !!becaTransporte)
     .input("tieneAdecuacion", sql.Bit, tieneAdecuacionNormalizada)
@@ -827,7 +877,7 @@ async function importStudentWithTransaction(params: {
           TipoEstudianteId = @tipoEstudianteId,
           RutaTransporteId = @rutaTransporteId,
           AutorizaWhatsAppEncargado = @autorizaWhatsAppEncargado,
-          Repitente = @repitente,
+          Repitente = COALESCE(@repitente, Repitente),
           Refugiado = @refugiado,
           BecaTransporte = @becaTransporte,
           TieneAdecuacion = @tieneAdecuacion,
@@ -866,7 +916,7 @@ async function importStudentWithTransaction(params: {
     institucionId,
     estudianteId: row.EstudianteId,
     especialidad,
-    repitente: !!repitente
+    repitente: repitenteWasProvided ? !!repitente : undefined
   });
 
   await ensureParentPortalUser({
@@ -1091,7 +1141,7 @@ async function syncActiveMatriculaDetailFromStudentImport(params: {
     .input("matriculaId", sql.Int, matricula.MatriculaId)
     .input("especialidadId", sql.Int, especialidadInfo?.EspecialidadId || null)
     .input("especialidad", sql.NVarChar, especialidadTexto)
-    .input("esRepitente", sql.Bit, !!repitente);
+    .input("esRepitente", sql.Bit, repitente == null ? null : !!repitente);
 
   if (matricula.MatriculaDetalleId) {
     await request.query(`
@@ -1099,7 +1149,7 @@ async function syncActiveMatriculaDetailFromStudentImport(params: {
       SET
         EspecialidadId = @especialidadId,
         Especialidad = @especialidad,
-        EsRepitente = @esRepitente,
+        EsRepitente = COALESCE(@esRepitente, EsRepitente),
         UpdatedAt = SYSDATETIME()
       WHERE MatriculaId = @matriculaId
     `);
@@ -1120,7 +1170,7 @@ async function syncActiveMatriculaDetailFromStudentImport(params: {
       @matriculaId,
       @especialidadId,
       @especialidad,
-      @esRepitente,
+      COALESCE(@esRepitente, 0),
       SYSDATETIME()
     )
   `);
@@ -2751,7 +2801,12 @@ router.post("/:id/situaciones-particulares", async (req, res) => {
     await ensureSituacionesParticularesTable(pool);
     const userResult = await pool.request().input("usuarioId", sql.Int, usuarioId).input("institucionId", sql.Int, institucionId).query(`
       SELECT TOP 1 UsuarioId, Correo, LTRIM(RTRIM(CONCAT(ISNULL(Nombre,N''), N' ', ISNULL(PrimerApellido,N''), N' ', ISNULL(SegundoApellido,N'')))) AS Nombre
-      FROM dbo.Usuario WHERE UsuarioId=@usuarioId AND InstitucionId=@institucionId AND Activo=1
+      FROM dbo.Usuario u
+      WHERE u.UsuarioId=@usuarioId AND u.Activo=1
+        AND EXISTS (
+          SELECT 1 FROM dbo.UsuarioInstitucion ui
+          WHERE ui.UsuarioId=u.UsuarioId AND ui.InstitucionId=@institucionId AND ui.Activo=1
+        )
     `);
     const usuario = userResult.recordset[0];
     if (!usuario) return res.status(403).json({ ok: false, message: "No se encontró el usuario activo de esta institución" });
@@ -3008,6 +3063,27 @@ router.get("/:id/carnet", async (req, res) => {
     }
 
     const pool = await getPool();
+
+    if (req.auth?.roles?.includes("PADRE_FAMILIA")) {
+      const userId = Number(req.auth.userId || req.auth.usuarioId || 0);
+      const ownership = await pool.request()
+        .input("id", sql.Int, id)
+        .input("userId", sql.Int, userId)
+        .input("institucionId", sql.Int, req.auth.institucionId)
+        .query(`
+          SELECT TOP 1 e.EstudianteId
+          FROM dbo.Usuario u
+          INNER JOIN dbo.Estudiante e
+            ON LOWER(LTRIM(RTRIM(e.Correo))) = LOWER(LTRIM(RTRIM(u.Correo)))
+           AND e.EstudianteId = @id
+           AND e.InstitucionId = @institucionId
+           AND e.Activo = 1
+          WHERE u.UsuarioId = @userId AND u.Activo = 1
+        `);
+      if (!ownership.recordset.length) {
+        return res.status(403).json({ ok: false, message: "Solo podés consultar el carné de tu propio expediente" });
+      }
+    }
 
     const result = await pool
       .request()

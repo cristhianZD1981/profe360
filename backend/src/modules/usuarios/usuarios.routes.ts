@@ -1,7 +1,7 @@
 import { Router } from "express";
 import multer from "multer";
 import * as XLSX from "xlsx";
-import { requireAuth, requireRoles } from "../../middlewares/auth.middleware";
+import { invalidateInstitutionAccessCache, requireAuth, requireRoles } from "../../middlewares/auth.middleware";
 import { getPool, sql } from "../../config/database";
 import { ok, created, badRequest } from "../../utils/http";
 import { hashPassword } from "../../utils/password";
@@ -84,6 +84,143 @@ async function ensureUsuarioSexoColumn(pool: Awaited<ReturnType<typeof getPool>>
       ADD Titulo NVARCHAR(100) NULL;
     END
   `);
+}
+
+async function ensureInstitutionMembership(
+  tx: sql.Transaction,
+  usuarioId: number,
+  institucionId: number,
+  cargo?: string | null
+) {
+  const request = new sql.Request(tx)
+    .input("usuarioId", sql.Int, usuarioId)
+    .input("institucionId", sql.Int, institucionId)
+    .input("cargo", sql.NVarChar(100), cargo || null);
+  const existing = await request.query(`
+    SELECT TOP 1 UsuarioInstitucionId
+    FROM dbo.UsuarioInstitucion
+    WHERE UsuarioId = @usuarioId AND InstitucionId = @institucionId
+  `);
+
+  if (existing.recordset.length) {
+    const membershipId = Number(existing.recordset[0].UsuarioInstitucionId);
+    await new sql.Request(tx)
+      .input("membershipId", sql.Int, membershipId)
+      .input("cargo", sql.NVarChar(100), cargo || null)
+      .query(`UPDATE dbo.UsuarioInstitucion SET Activo = 1, Cargo = COALESCE(@cargo, Cargo), UpdatedAt = SYSDATETIME() WHERE UsuarioInstitucionId = @membershipId`);
+    return membershipId;
+  }
+
+  const createdMembership = await new sql.Request(tx)
+    .input("usuarioId", sql.Int, usuarioId)
+    .input("institucionId", sql.Int, institucionId)
+    .input("cargo", sql.NVarChar(100), cargo || null)
+    .query(`
+      INSERT INTO dbo.UsuarioInstitucion (UsuarioId, InstitucionId, Cargo, Activo)
+      OUTPUT INSERTED.UsuarioInstitucionId
+      VALUES (@usuarioId, @institucionId, @cargo, 1)
+    `);
+  return Number(createdMembership.recordset[0].UsuarioInstitucionId);
+}
+
+async function replaceInstitutionRoles(
+  tx: sql.Transaction,
+  usuarioId: number,
+  membershipId: number,
+  roleNames: string[]
+) {
+  await new sql.Request(tx)
+    .input("membershipId", sql.Int, membershipId)
+    .query(`UPDATE dbo.UsuarioInstitucionRol SET Activo = 0 WHERE UsuarioInstitucionId = @membershipId`);
+
+  for (const roleName of [...new Set(roleNames.map((role) => String(role).trim()))]) {
+    if (roleName === "SUPER_ADMIN") {
+      await new sql.Request(tx)
+        .input("usuarioId", sql.Int, usuarioId)
+        .input("roleName", sql.NVarChar, roleName)
+        .query(`
+          UPDATE ur
+          SET Activo = 1
+          FROM dbo.UsuarioRol ur
+          INNER JOIN dbo.Rol r ON r.RolId = ur.RolId
+          WHERE ur.UsuarioId = @usuarioId AND r.Nombre = @roleName;
+          IF @@ROWCOUNT = 0
+            INSERT INTO dbo.UsuarioRol (UsuarioId, RolId, Activo)
+            SELECT @usuarioId, RolId, 1 FROM dbo.Rol WHERE Nombre = @roleName AND Activo = 1;
+        `);
+      continue;
+    }
+    const result = await new sql.Request(tx)
+      .input("membershipId", sql.Int, membershipId)
+      .input("usuarioId", sql.Int, usuarioId)
+      .input("roleName", sql.NVarChar, roleName)
+      .query(`
+        IF NOT EXISTS (SELECT 1 FROM dbo.Rol WHERE Nombre = @roleName AND Activo = 1)
+          THROW 50001, 'El rol seleccionado no existe o está inactivo', 1;
+
+        UPDATE uir
+        SET Activo = 1
+        FROM dbo.UsuarioInstitucionRol uir
+        INNER JOIN dbo.Rol r ON r.RolId = uir.RolId
+        WHERE uir.UsuarioInstitucionId = @membershipId AND r.Nombre = @roleName;
+
+        IF @@ROWCOUNT = 0
+        BEGIN
+          INSERT INTO dbo.UsuarioInstitucionRol (UsuarioInstitucionId, RolId, Activo)
+          SELECT @membershipId, RolId, 1 FROM dbo.Rol WHERE Nombre = @roleName AND Activo = 1;
+        END;
+
+        UPDATE ur
+        SET Activo = 1
+        FROM dbo.UsuarioRol ur
+        INNER JOIN dbo.Rol r ON r.RolId = ur.RolId
+        WHERE ur.UsuarioId = @usuarioId AND r.Nombre = @roleName;
+
+        IF @@ROWCOUNT = 0
+        BEGIN
+          INSERT INTO dbo.UsuarioRol (UsuarioId, RolId, Activo)
+          SELECT @usuarioId, RolId, 1 FROM dbo.Rol WHERE Nombre = @roleName AND Activo = 1;
+        END;
+        SELECT 1 AS Asignado;
+      `);
+    if (!result.recordset.length) throw new Error(`No se pudo asignar el rol ${roleName}`);
+  }
+
+  await new sql.Request(tx)
+    .input("usuarioId", sql.Int, usuarioId)
+    .query(`
+      UPDATE ur
+      SET Activo = CASE WHEN EXISTS (
+        SELECT 1
+        FROM dbo.UsuarioInstitucion ui
+        INNER JOIN dbo.UsuarioInstitucionRol uir
+          ON uir.UsuarioInstitucionId = ui.UsuarioInstitucionId
+         AND uir.Activo = 1
+        WHERE ui.UsuarioId = ur.UsuarioId
+          AND ui.Activo = 1
+          AND uir.RolId = ur.RolId
+      ) THEN 1 ELSE 0 END
+      FROM dbo.UsuarioRol ur
+      INNER JOIN dbo.Rol r ON r.RolId = ur.RolId
+      WHERE ur.UsuarioId = @usuarioId AND r.Nombre <> N'SUPER_ADMIN'
+    `);
+}
+
+async function setGlobalSuperAdmin(tx: sql.Transaction, usuarioId: number, enabled: boolean) {
+  await new sql.Request(tx)
+    .input("usuarioId", sql.Int, usuarioId)
+    .input("enabled", sql.Bit, enabled)
+    .query(`
+      UPDATE ur
+      SET Activo = @enabled
+      FROM dbo.UsuarioRol ur
+      INNER JOIN dbo.Rol r ON r.RolId = ur.RolId
+      WHERE ur.UsuarioId = @usuarioId AND r.Nombre = N'SUPER_ADMIN';
+
+      IF @@ROWCOUNT = 0 AND @enabled = 1
+        INSERT INTO dbo.UsuarioRol (UsuarioId, RolId, Activo)
+        SELECT @usuarioId, RolId, 1 FROM dbo.Rol WHERE Nombre = N'SUPER_ADMIN' AND Activo = 1;
+    `);
 }
 
 function escapeHtml(value: string) {
@@ -199,7 +336,8 @@ router.get("/", async (req, res) => {
       WITH base AS (
         SELECT
           u.UsuarioId,
-          u.InstitucionId,
+          COALESCE(ui.InstitucionId, u.InstitucionId) AS InstitucionId,
+          ui.UsuarioInstitucionId,
           i.Nombre AS InstitucionNombre,
           i.NombreComercial AS InstitucionNombreComercial,
           u.Correo,
@@ -209,19 +347,36 @@ router.get("/", async (req, res) => {
           u.PrimerApellido,
           u.SegundoApellido,
           u.Telefono,
-          u.Cargo,
+          ui.Cargo AS Cargo,
           u.Sexo,
-          u.Activo,
+          u.Activo AS CuentaActiva,
+          CONVERT(bit, CASE WHEN EXISTS (
+            SELECT 1
+            FROM dbo.UsuarioRol globalRole
+            INNER JOIN dbo.Rol globalRoleCatalog ON globalRoleCatalog.RolId = globalRole.RolId
+            WHERE globalRole.UsuarioId = u.UsuarioId
+              AND globalRole.Activo = 1
+              AND globalRoleCatalog.Activo = 1
+              AND globalRoleCatalog.Nombre = N'SUPER_ADMIN'
+          ) THEN 1 ELSE 0 END) AS EsSuperAdmin,
+          CONVERT(bit, CASE WHEN u.Activo = 1 AND ISNULL(ui.Activo, 1) = 1 THEN 1 ELSE 0 END) AS Activo,
           COALESCE(STRING_AGG(r.Nombre, ', '), '') AS Roles
         FROM dbo.Usuario u
+        LEFT JOIN dbo.UsuarioInstitucion ui
+          ON ui.UsuarioId = u.UsuarioId
         LEFT JOIN dbo.Institucion i
-          ON i.InstitucionId = u.InstitucionId
+          ON i.InstitucionId = COALESCE(ui.InstitucionId, u.InstitucionId)
+        LEFT JOIN dbo.UsuarioInstitucionRol uir
+          ON uir.UsuarioInstitucionId = ui.UsuarioInstitucionId
+         AND uir.Activo = 1
         LEFT JOIN dbo.UsuarioRol ur
           ON ur.UsuarioId = u.UsuarioId
          AND ur.Activo = 1
+         AND ui.UsuarioInstitucionId IS NULL
         LEFT JOIN dbo.Rol r
-          ON r.RolId = ur.RolId
-        WHERE (@institucionId IS NULL OR u.InstitucionId = @institucionId)
+          ON r.RolId = COALESCE(uir.RolId, ur.RolId)
+         AND r.Activo = 1
+        WHERE (@institucionId IS NULL OR ui.InstitucionId = @institucionId)
           AND (
             @q = '%%'
             OR u.Correo LIKE @q
@@ -230,11 +385,12 @@ router.get("/", async (req, res) => {
             OR u.Nombre LIKE @q
             OR u.PrimerApellido LIKE @q
             OR u.SegundoApellido LIKE @q
-            OR u.Cargo LIKE @q
+            OR ui.Cargo LIKE @q
           )
         GROUP BY
           u.UsuarioId,
-          u.InstitucionId,
+          COALESCE(ui.InstitucionId, u.InstitucionId),
+          ui.UsuarioInstitucionId,
           i.Nombre,
           i.NombreComercial,
           u.Correo,
@@ -244,9 +400,10 @@ router.get("/", async (req, res) => {
           u.PrimerApellido,
           u.SegundoApellido,
           u.Telefono,
-          u.Cargo,
+          ui.Cargo,
           u.Sexo,
-          u.Activo
+          u.Activo,
+          ui.Activo
       )
       SELECT
         base.*,
@@ -467,7 +624,7 @@ router.post("/importar-excel", upload.single("archivo"), async (req, res) => {
           .query(`
             SELECT TOP 1 UsuarioId
             FROM dbo.Usuario
-            WHERE LOWER(Correo) = @correo
+            WHERE Correo = @correo
           `);
 
         if (existeCorreo.recordset.length > 0) {
@@ -562,23 +719,11 @@ router.post("/importar-excel", upload.single("archivo"), async (req, res) => {
             `);
 
           const createdUser = insertUser.recordset[0];
-
-          const insertRole = await new sql.Request(tx)
-            .input("usuarioId", sql.Int, createdUser.UsuarioId)
-            .input("roleName", sql.NVarChar, roleName)
-            .query(`
-              INSERT INTO dbo.UsuarioRol (UsuarioId, RolId, Activo)
-              OUTPUT INSERTED.UsuarioRolId
-              SELECT @usuarioId, RolId, 1
-              FROM dbo.Rol
-              WHERE Nombre = @roleName
-            `);
-
-          if (!insertRole.recordset.length) {
-            throw new Error(`El rol ${roleName} no existe`);
-          }
+          const membershipId = await ensureInstitutionMembership(tx, Number(createdUser.UsuarioId), targetInstitucionId, cargo);
+          await replaceInstitutionRoles(tx, Number(createdUser.UsuarioId), membershipId, [roleName]);
 
           await tx.commit();
+          invalidateInstitutionAccessCache(Number(createdUser.UsuarioId), targetInstitucionId);
 
           const nombreCompleto =
             `${createdUser.Nombre || ""} ${createdUser.PrimerApellido || ""}`.trim() ||
@@ -641,6 +786,80 @@ router.post("/importar-excel", upload.single("archivo"), async (req, res) => {
   }
 });
 
+router.post("/vincular", async (req, res) => {
+  const pool = await getPool();
+  const tx = new sql.Transaction(pool);
+  try {
+    const correo = normalizeCorreo(req.body?.correo);
+    const roleNames = Array.isArray(req.body?.roleNames) ? req.body.roleNames.map(String) : [];
+    const cargo = toNullableString(req.body?.cargo);
+    const esSuperAdmin = (req.auth?.roles || []).includes("SUPER_ADMIN");
+    const institucionId = esSuperAdmin
+      ? Number(req.body?.institucionId || req.auth?.institucionId || 0)
+      : Number(req.auth?.institucionId || 0);
+
+    if (!correo || !institucionId || !roleNames.length) {
+      return badRequest(res, "correo, institucionId y al menos un rol son obligatorios");
+    }
+    if (roleNames.includes("SUPER_ADMIN")) {
+      return badRequest(res, "SUPER_ADMIN es un permiso global y no se puede asignar como vínculo institucional");
+    }
+    if (!validarRolesAsignables(req.auth?.roles || [], roleNames)) {
+      return res.status(403).json({ ok: false, message: "No tenés permisos para asignar uno o más de los roles seleccionados" });
+    }
+
+    const institution = await pool.request()
+      .input("institucionId", sql.Int, institucionId)
+      .query(`SELECT TOP 1 InstitucionId FROM dbo.Institucion WHERE InstitucionId = @institucionId AND Activo = 1`);
+    if (!institution.recordset.length) return badRequest(res, "El centro educativo no existe o está inactivo");
+
+    const userResult = await pool.request()
+      .input("correo", sql.NVarChar, correo)
+      .query(`
+        SELECT TOP 1 UsuarioId, Activo, Correo, Nombre, PrimerApellido
+        FROM dbo.Usuario
+        WHERE Correo = @correo
+      `);
+    if (!userResult.recordset.length) {
+      return res.status(404).json({ ok: false, code: "CUENTA_NO_EXISTE", message: "No existe una cuenta con ese correo; creá el usuario para este centro" });
+    }
+    const account = userResult.recordset[0];
+    if (!account.Activo) return badRequest(res, "La cuenta está inactiva; no se puede vincular a otro centro");
+
+    const currentMembership = await pool.request()
+      .input("usuarioId", sql.Int, account.UsuarioId)
+      .input("institucionId", sql.Int, institucionId)
+      .query(`
+        SELECT TOP 1 Activo
+        FROM dbo.UsuarioInstitucion
+        WHERE UsuarioId = @usuarioId AND InstitucionId = @institucionId
+      `);
+    if (currentMembership.recordset[0]?.Activo) {
+      return res.status(409).json({ ok: false, code: "VINCULO_DUPLICADO", message: "La cuenta ya está vinculada a este centro" });
+    }
+
+    await tx.begin();
+    const membershipId = await ensureInstitutionMembership(tx, Number(account.UsuarioId), institucionId, cargo);
+    await replaceInstitutionRoles(tx, Number(account.UsuarioId), membershipId, roleNames);
+    await tx.commit();
+    invalidateInstitutionAccessCache(Number(account.UsuarioId), institucionId);
+
+    return created(res, {
+      UsuarioId: account.UsuarioId,
+      UsuarioInstitucionId: membershipId,
+      InstitucionId: institucionId,
+      Correo: account.Correo
+    }, "Cuenta vinculada correctamente al centro educativo");
+  } catch (error: any) {
+    try { await tx.rollback(); } catch {}
+    if (error?.number === 2627 || error?.number === 2601) {
+      return res.status(409).json({ ok: false, code: "VINCULO_DUPLICADO", message: "La cuenta ya está vinculada a este centro" });
+    }
+    console.error("Error al vincular una cuenta existente:", error);
+    return res.status(500).json({ ok: false, message: "No se pudo vincular la cuenta existente" });
+  }
+});
+
 router.post("/", async (req, res) => {
   const txPool = await getPool();
   const tx = new sql.Transaction(txPool);
@@ -657,7 +876,8 @@ router.post("/", async (req, res) => {
       cargo,
       sexo,
       institucionId,
-      roleNames = []
+      roleNames = [],
+      esSuperAdmin = false
     } = req.body;
 
     const correoNormalizado = normalizeCorreo(correo);
@@ -669,8 +889,12 @@ router.post("/", async (req, res) => {
       return badRequest(res, "correo, numeroCedula y nombre son obligatorios");
     }
 
-    if (!Array.isArray(roleNames) || roleNames.length === 0) {
-      return badRequest(res, "Debe seleccionar al menos un rol");
+    if (!Array.isArray(roleNames) || (!roleNames.length && !esSuperAdmin)) {
+      return badRequest(res, "Seleccioná al menos un rol institucional o el acceso global de super administrador");
+    }
+
+    if (esSuperAdmin && !(req.auth?.roles || []).includes("SUPER_ADMIN")) {
+      return res.status(403).json({ ok: false, message: "Solo un super administrador puede asignar acceso global" });
     }
 
     if (!validarRolesAsignables(req.auth?.roles || [], roleNames)) {
@@ -680,12 +904,14 @@ router.post("/", async (req, res) => {
       });
     }
 
-    const targetInstitucionId = (req.auth?.roles || []).includes("SUPER_ADMIN")
+    const actorIsSuperAdmin = (req.auth?.roles || []).includes("SUPER_ADMIN");
+    const targetInstitutionValue = actorIsSuperAdmin
       ? Number(institucionId || req.auth?.institucionId || 0)
       : Number(req.auth?.institucionId || 0);
+    const targetInstitucionId = targetInstitutionValue > 0 ? targetInstitutionValue : null;
 
-    if (!targetInstitucionId) {
-      return badRequest(res, "institucionId es obligatorio");
+    if (!targetInstitucionId && (!actorIsSuperAdmin || !esSuperAdmin || roleNames.length > 0)) {
+      return badRequest(res, "Seleccioná el centro educativo para asignar roles institucionales");
     }
 
     const pool = await getPool();
@@ -696,7 +922,7 @@ router.post("/", async (req, res) => {
       .query(`
         SELECT TOP 1 UsuarioId
         FROM dbo.Usuario
-        WHERE LOWER(Correo) = @correo
+        WHERE Correo = @correo
       `);
 
     if (existeCorreo.recordset.length > 0) {
@@ -737,7 +963,6 @@ router.post("/", async (req, res) => {
       .input("primerApellido", sql.NVarChar, primerApellido || null)
       .input("segundoApellido", sql.NVarChar, segundoApellido || null)
        .input("telefono", sql.NVarChar, telefono || null)
-      .input("cargo", sql.NVarChar, cargo || null)
       .input("sexo", sql.NVarChar, sexoNormalizado)
       .query(`
         INSERT INTO dbo.Usuario
@@ -786,20 +1011,16 @@ router.post("/", async (req, res) => {
       `);
 
     const createdUser = insertUser.recordset[0];
-
-    for (const roleName of roleNames) {
-      await new sql.Request(tx)
-        .input("usuarioId", sql.Int, createdUser.UsuarioId)
-        .input("roleName", sql.NVarChar, String(roleName))
-        .query(`
-          INSERT INTO dbo.UsuarioRol (UsuarioId, RolId, Activo)
-          SELECT @usuarioId, RolId, 1
-          FROM dbo.Rol
-          WHERE Nombre = @roleName
-        `);
+    if (targetInstitucionId) {
+      const membershipId = await ensureInstitutionMembership(tx, Number(createdUser.UsuarioId), targetInstitucionId, toNullableString(cargo));
+      await replaceInstitutionRoles(tx, Number(createdUser.UsuarioId), membershipId, roleNames);
+    }
+    if (actorIsSuperAdmin) {
+      await setGlobalSuperAdmin(tx, Number(createdUser.UsuarioId), Boolean(esSuperAdmin));
     }
 
     await tx.commit();
+    if (targetInstitucionId) invalidateInstitutionAccessCache(Number(createdUser.UsuarioId), targetInstitucionId);
 
     let message = "Usuario creado correctamente";
 
@@ -860,6 +1081,7 @@ router.put("/:id", async (req, res) => {
       cargo,
       sexo,
       roleNames = [],
+      esSuperAdmin: globalSuperAdminRequested,
       institucionId
     } = req.body;
 
@@ -876,8 +1098,16 @@ router.put("/:id", async (req, res) => {
       return badRequest(res, "correo, numeroCedula y nombre son obligatorios");
     }
 
-    if (!Array.isArray(roleNames) || roleNames.length === 0) {
-      return badRequest(res, "Debe seleccionar al menos un rol");
+    if (!Array.isArray(roleNames) || (!roleNames.length && !globalSuperAdminRequested)) {
+      return badRequest(res, "Seleccioná al menos un rol institucional o el acceso global de super administrador");
+    }
+
+    const esSuperAdmin = (req.auth?.roles || []).includes("SUPER_ADMIN");
+    if (globalSuperAdminRequested !== undefined && !esSuperAdmin) {
+      return res.status(403).json({ ok: false, message: "Solo un super administrador puede modificar el acceso global" });
+    }
+    if (globalSuperAdminRequested && !esSuperAdmin) {
+      return res.status(403).json({ ok: false, message: "Solo un super administrador puede asignar acceso global" });
     }
 
     if (!validarRolesAsignables(req.auth?.roles || [], roleNames)) {
@@ -887,13 +1117,12 @@ router.put("/:id", async (req, res) => {
       });
     }
 
-    const esSuperAdmin = (req.auth?.roles || []).includes("SUPER_ADMIN");
     const targetInstitucionId = esSuperAdmin
       ? Number(institucionId || req.auth?.institucionId || 0)
       : Number(req.auth?.institucionId || 0);
 
-    if (!targetInstitucionId) {
-      return badRequest(res, "institucionId es obligatorio");
+    if (!targetInstitucionId && (!esSuperAdmin || !globalSuperAdminRequested || roleNames.length > 0)) {
+      return badRequest(res, "Seleccioná un centro para administrar roles institucionales");
     }
 
     const pool = await getPool();
@@ -905,7 +1134,7 @@ router.put("/:id", async (req, res) => {
       .query(`
         SELECT TOP 1 UsuarioId
         FROM dbo.Usuario
-        WHERE LOWER(Correo) = @correo
+        WHERE Correo = @correo
           AND UsuarioId <> @id
       `);
 
@@ -935,11 +1164,42 @@ router.put("/:id", async (req, res) => {
       });
     }
 
+    if (!targetInstitucionId) {
+      await tx.begin();
+      const updateGlobalUser = await new sql.Request(tx)
+        .input("id", sql.Int, id)
+        .input("correo", sql.NVarChar, correoNormalizado)
+        .input("numeroCedula", sql.NVarChar, numeroCedulaNormalizado)
+        .input("titulo", sql.NVarChar, tituloNormalizado)
+        .input("nombre", sql.NVarChar, nombre)
+        .input("primerApellido", sql.NVarChar, primerApellido || null)
+        .input("segundoApellido", sql.NVarChar, segundoApellido || null)
+        .input("telefono", sql.NVarChar, telefono || null)
+        .input("sexo", sql.NVarChar, sexoNormalizado)
+        .query(`
+          UPDATE dbo.Usuario
+          SET Correo = @correo, NumeroCedula = @numeroCedula, Titulo = @titulo,
+              Nombre = @nombre, PrimerApellido = @primerApellido, SegundoApellido = @segundoApellido,
+              Telefono = @telefono, Sexo = @sexo, UpdatedAt = SYSDATETIME()
+          OUTPUT INSERTED.UsuarioId, INSERTED.InstitucionId, INSERTED.Correo,
+                 INSERTED.NumeroCedula, INSERTED.Titulo, INSERTED.Nombre,
+                 INSERTED.PrimerApellido, INSERTED.Cargo, INSERTED.Sexo, INSERTED.Activo
+          WHERE UsuarioId = @id
+        `);
+      if (!updateGlobalUser.recordset.length) {
+        await tx.rollback();
+        return res.status(404).json({ ok: false, message: "Usuario no encontrado" });
+      }
+      await setGlobalSuperAdmin(tx, id, true);
+      await tx.commit();
+      invalidateInstitutionAccessCache(id);
+      return ok(res, updateGlobalUser.recordset[0], "Usuario global actualizado correctamente");
+    }
+
     await tx.begin();
 
     const updateResult = await new sql.Request(tx)
       .input("id", sql.Int, id)
-      .input("institucionFiltro", sql.Int, esSuperAdmin ? null : targetInstitucionId)
       .input("institucionId", sql.Int, targetInstitucionId)
       .input("correo", sql.NVarChar, correoNormalizado)
       .input("numeroCedula", sql.NVarChar, numeroCedulaNormalizado)
@@ -953,7 +1213,6 @@ router.put("/:id", async (req, res) => {
       .query(`
         UPDATE dbo.Usuario
         SET
-          InstitucionId = @institucionId,
           Correo = @correo,
           NumeroCedula = @numeroCedula,
           Titulo = @titulo,
@@ -961,7 +1220,6 @@ router.put("/:id", async (req, res) => {
           PrimerApellido = @primerApellido,
           SegundoApellido = @segundoApellido,
           Telefono = @telefono,
-          Cargo = @cargo,
           Sexo = @sexo,
           UpdatedAt = SYSDATETIME()
         OUTPUT
@@ -976,7 +1234,11 @@ router.put("/:id", async (req, res) => {
           INSERTED.Sexo,
           INSERTED.Activo
         WHERE UsuarioId = @id
-          AND (@institucionFiltro IS NULL OR InstitucionId = @institucionFiltro)
+          AND EXISTS (
+            SELECT 1 FROM dbo.UsuarioInstitucion ui
+            WHERE ui.UsuarioId = dbo.Usuario.UsuarioId
+              AND ui.InstitucionId = @institucionId
+          )
       `);
 
     if (!updateResult.recordset.length) {
@@ -987,26 +1249,37 @@ router.put("/:id", async (req, res) => {
       });
     }
 
-    await new sql.Request(tx)
+    const membershipResult = await new sql.Request(tx)
       .input("usuarioId", sql.Int, id)
+      .input("institucionId", sql.Int, targetInstitucionId)
       .query(`
-        DELETE FROM dbo.UsuarioRol
-        WHERE UsuarioId = @usuarioId
+        SELECT TOP 1 UsuarioInstitucionId
+        FROM dbo.UsuarioInstitucion
+        WHERE UsuarioId = @usuarioId AND InstitucionId = @institucionId
       `);
+    const membershipId = Number(membershipResult.recordset[0]?.UsuarioInstitucionId || 0);
+    if (!membershipId) {
+      await tx.rollback();
+      return res.status(404).json({ ok: false, message: "No existe el vínculo del usuario con este centro" });
+    }
+    await new sql.Request(tx)
+      .input("membershipId", sql.Int, membershipId)
+      .input("cargo", sql.NVarChar(100), toNullableString(cargo))
+      .query(`UPDATE dbo.UsuarioInstitucion SET Cargo = @cargo, UpdatedAt = SYSDATETIME() WHERE UsuarioInstitucionId = @membershipId`);
+    await replaceInstitutionRoles(tx, id, membershipId, roleNames);
 
-    for (const roleName of roleNames) {
-      await new sql.Request(tx)
-        .input("usuarioId", sql.Int, id)
-        .input("roleName", sql.NVarChar, String(roleName))
-        .query(`
-          INSERT INTO dbo.UsuarioRol (UsuarioId, RolId, Activo)
-          SELECT @usuarioId, RolId, 1
-          FROM dbo.Rol
-          WHERE Nombre = @roleName
-        `);
+    if (esSuperAdmin) {
+      await setGlobalSuperAdmin(
+        tx,
+        id,
+        globalSuperAdminRequested === undefined
+          ? roleNames.includes("SUPER_ADMIN")
+          : Boolean(globalSuperAdminRequested)
+      );
     }
 
     await tx.commit();
+    invalidateInstitutionAccessCache(id, targetInstitucionId);
 
     return ok(res, updateResult.recordset[0], "Usuario actualizado correctamente");
   } catch (error: any) {
@@ -1042,12 +1315,15 @@ router.post("/:id/restablecer-clave", async (req, res) => {
     }
 
     const esSuperAdmin = (req.auth?.roles || []).includes("SUPER_ADMIN");
-    const institucionId = Number(req.auth?.institucionId || 0);
+    const institucionId = esSuperAdmin
+      ? Number(req.body?.institucionId || req.auth?.institucionId || 0)
+      : Number(req.auth?.institucionId || 0);
+    if (!institucionId) return badRequest(res, "institucionId es obligatorio para esta acción");
     const pool = await getPool();
 
     const result = await pool.request()
       .input("id", sql.Int, id)
-      .input("institucionId", sql.Int, esSuperAdmin ? null : institucionId)
+      .input("institucionId", sql.Int, institucionId)
       .query(`
         SELECT TOP 1
           u.UsuarioId,
@@ -1058,7 +1334,10 @@ router.post("/:id/restablecer-clave", async (req, res) => {
           u.Activo
         FROM dbo.Usuario u
         WHERE u.UsuarioId = @id
-          AND (@institucionId IS NULL OR u.InstitucionId = @institucionId)
+          AND EXISTS (
+            SELECT 1 FROM dbo.UsuarioInstitucion ui
+            WHERE ui.UsuarioId = u.UsuarioId AND ui.InstitucionId = @institucionId
+          )
       `);
 
     if (!result.recordset.length) {
@@ -1067,6 +1346,8 @@ router.post("/:id/restablecer-clave", async (req, res) => {
         message: "Usuario no encontrado"
       });
     }
+
+    invalidateInstitutionAccessCache(id, institucionId);
 
     const user = result.recordset[0];
 
@@ -1088,7 +1369,7 @@ router.post("/:id/restablecer-clave", async (req, res) => {
 
     await pool.request()
       .input("id", sql.Int, id)
-      .input("institucionId", sql.Int, esSuperAdmin ? null : institucionId)
+      .input("institucionId", sql.Int, institucionId)
       .input("hashPassword", sql.NVarChar, hash)
       .query(`
         UPDATE dbo.Usuario
@@ -1097,7 +1378,10 @@ router.post("/:id/restablecer-clave", async (req, res) => {
           DebeCambiarPassword = 1,
           UpdatedAt = SYSDATETIME()
         WHERE UsuarioId = @id
-          AND (@institucionId IS NULL OR InstitucionId = @institucionId)
+          AND EXISTS (
+            SELECT 1 FROM dbo.UsuarioInstitucion ui
+            WHERE ui.UsuarioId = dbo.Usuario.UsuarioId AND ui.InstitucionId = @institucionId
+          )
       `);
 
     const nombre = `${user.Nombre || ""} ${user.PrimerApellido || ""}`.trim() || "Usuario";
@@ -1150,21 +1434,23 @@ router.patch("/:id/inactivar", async (req, res) => {
     }
 
     const esSuperAdmin = (req.auth?.roles || []).includes("SUPER_ADMIN");
-    const institucionId = Number(req.auth?.institucionId || 0);
+    const institucionId = esSuperAdmin
+      ? Number(req.body?.institucionId || req.auth?.institucionId || 0)
+      : Number(req.auth?.institucionId || 0);
+    if (!institucionId) return badRequest(res, "institucionId es obligatorio para esta acción");
 
     const pool = await getPool();
 
     const result = await pool.request()
       .input("id", sql.Int, id)
-      .input("institucionId", sql.Int, esSuperAdmin ? null : institucionId)
+      .input("institucionId", sql.Int, institucionId)
       .query(`
-        UPDATE dbo.Usuario
+        UPDATE dbo.UsuarioInstitucion
         SET
           Activo = 0,
           UpdatedAt = SYSDATETIME()
         OUTPUT INSERTED.UsuarioId
-        WHERE UsuarioId = @id
-          AND (@institucionId IS NULL OR InstitucionId = @institucionId)
+        WHERE UsuarioId = @id AND InstitucionId = @institucionId
       `);
 
     if (!result.recordset.length) {
@@ -1173,6 +1459,8 @@ router.patch("/:id/inactivar", async (req, res) => {
         message: "Usuario no encontrado"
       });
     }
+
+    invalidateInstitutionAccessCache(id, institucionId);
 
     return ok(res, { UsuarioId: id }, "Usuario inactivado correctamente");
   } catch (error) {
@@ -1193,21 +1481,23 @@ router.delete("/:id", async (req, res) => {
     }
 
     const esSuperAdmin = (req.auth?.roles || []).includes("SUPER_ADMIN");
-    const institucionId = Number(req.auth?.institucionId || 0);
+    const institucionId = esSuperAdmin
+      ? Number(req.body?.institucionId || req.auth?.institucionId || 0)
+      : Number(req.auth?.institucionId || 0);
+    if (!institucionId) return badRequest(res, "institucionId es obligatorio para esta acción");
 
     const pool = await getPool();
 
     const result = await pool.request()
       .input("id", sql.Int, id)
-      .input("institucionId", sql.Int, esSuperAdmin ? null : institucionId)
+      .input("institucionId", sql.Int, institucionId)
       .query(`
-        UPDATE dbo.Usuario
+        UPDATE dbo.UsuarioInstitucion
         SET
           Activo = 0,
           UpdatedAt = SYSDATETIME()
         OUTPUT INSERTED.UsuarioId
-        WHERE UsuarioId = @id
-          AND (@institucionId IS NULL OR InstitucionId = @institucionId)
+        WHERE UsuarioId = @id AND InstitucionId = @institucionId
       `);
 
     if (!result.recordset.length) {
@@ -1239,18 +1529,20 @@ router.delete("/:id/eliminar", async (req, res) => {
     }
 
     const esSuperAdmin = (req.auth?.roles || []).includes("SUPER_ADMIN");
-    const institucionId = Number(req.auth?.institucionId || 0);
+    const institucionId = esSuperAdmin
+      ? Number(req.body?.institucionId || req.auth?.institucionId || 0)
+      : Number(req.auth?.institucionId || 0);
+    if (!institucionId) return badRequest(res, "institucionId es obligatorio para esta acción");
 
     await tx.begin();
 
     const exists = await new sql.Request(tx)
       .input("id", sql.Int, id)
-      .input("institucionId", sql.Int, esSuperAdmin ? null : institucionId)
+      .input("institucionId", sql.Int, institucionId)
       .query(`
         SELECT TOP 1 UsuarioId
-        FROM dbo.Usuario
-        WHERE UsuarioId = @id
-          AND (@institucionId IS NULL OR InstitucionId = @institucionId)
+        FROM dbo.UsuarioInstitucion
+        WHERE UsuarioId = @id AND InstitucionId = @institucionId
       `);
 
     if (!exists.recordset.length) {
@@ -1263,28 +1555,17 @@ router.delete("/:id/eliminar", async (req, res) => {
 
     await new sql.Request(tx)
       .input("id", sql.Int, id)
+      .input("institucionId", sql.Int, institucionId)
       .query(`
-        DELETE FROM dbo.UsuarioResetPasswordToken
-        WHERE UsuarioId = @id
-      `);
-
-    await new sql.Request(tx)
-      .input("id", sql.Int, id)
-      .query(`
-        DELETE FROM dbo.UsuarioRol
-        WHERE UsuarioId = @id
-      `);
-
-    await new sql.Request(tx)
-      .input("id", sql.Int, id)
-      .query(`
-        DELETE FROM dbo.Usuario
-        WHERE UsuarioId = @id
+        UPDATE dbo.UsuarioInstitucion
+        SET Activo = 0, UpdatedAt = SYSDATETIME()
+        WHERE UsuarioId = @id AND InstitucionId = @institucionId
       `);
 
     await tx.commit();
+    invalidateInstitutionAccessCache(id, institucionId);
 
-    return ok(res, { UsuarioId: id }, "Usuario eliminado correctamente");
+    return ok(res, { UsuarioId: id, InstitucionId: institucionId }, "Cuenta desvinculada de este centro educativo");
   } catch (error: any) {
     try {
       await tx.rollback();
@@ -1316,29 +1597,61 @@ router.patch("/:id/reactivar", async (req, res) => {
     }
 
     const esSuperAdmin = (req.auth?.roles || []).includes("SUPER_ADMIN");
-    const institucionId = Number(req.auth?.institucionId || 0);
+    const institucionId = esSuperAdmin
+      ? Number(req.body?.institucionId || req.auth?.institucionId || 0)
+      : Number(req.auth?.institucionId || 0);
+    if (!institucionId) return badRequest(res, "institucionId es obligatorio para esta acción");
 
     const pool = await getPool();
+    const tx = new sql.Transaction(pool);
+    await tx.begin();
 
-    const result = await pool.request()
+    const account = await new sql.Request(tx)
       .input("id", sql.Int, id)
-      .input("institucionId", sql.Int, esSuperAdmin ? null : institucionId)
+      .input("institucionId", sql.Int, institucionId)
       .query(`
-        UPDATE dbo.Usuario
-        SET
-          Activo = 1,
-          UpdatedAt = SYSDATETIME()
+        SELECT TOP 1 u.Activo AS CuentaActiva
+        FROM dbo.Usuario u
+        INNER JOIN dbo.UsuarioInstitucion ui ON ui.UsuarioId = u.UsuarioId
+        WHERE u.UsuarioId = @id AND ui.InstitucionId = @institucionId
+      `);
+
+    if (!account.recordset.length) {
+      await tx.rollback();
+      return res.status(404).json({ ok: false, message: "Usuario no encontrado" });
+    }
+
+    if (!account.recordset[0].CuentaActiva && !esSuperAdmin) {
+      await tx.rollback();
+      return res.status(403).json({
+        ok: false,
+        message: "La cuenta está desactivada globalmente; solo un super administrador puede reactivarla"
+      });
+    }
+
+    if (!account.recordset[0].CuentaActiva) {
+      await new sql.Request(tx)
+        .input("id", sql.Int, id)
+        .query(`UPDATE dbo.Usuario SET Activo = 1, UpdatedAt = SYSDATETIME() WHERE UsuarioId = @id`);
+    }
+
+    const result = await new sql.Request(tx)
+      .input("id", sql.Int, id)
+      .input("institucionId", sql.Int, institucionId)
+      .query(`
+        UPDATE dbo.UsuarioInstitucion
+        SET Activo = 1, UpdatedAt = SYSDATETIME()
         OUTPUT INSERTED.UsuarioId
-        WHERE UsuarioId = @id
-          AND (@institucionId IS NULL OR InstitucionId = @institucionId)
+        WHERE UsuarioId = @id AND InstitucionId = @institucionId
       `);
 
     if (!result.recordset.length) {
-      return res.status(404).json({
-        ok: false,
-        message: "Usuario no encontrado"
-      });
+      await tx.rollback();
+      return res.status(404).json({ ok: false, message: "Usuario no encontrado" });
     }
+    await tx.commit();
+
+    invalidateInstitutionAccessCache(id, institucionId);
 
     return ok(res, { UsuarioId: id }, "Usuario reactivado correctamente");
   } catch (error) {

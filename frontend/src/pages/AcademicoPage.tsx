@@ -12,6 +12,10 @@ type AnioLectivo = {
   FechaInicio: string | null;
   FechaFin: string | null;
   Activo: boolean;
+  Estado: "Activo" | "Inactivo" | "Cerrado";
+  MatriculaAnticipadaHabilitada?: boolean;
+  FechaInicioMatriculaAnticipada?: string | null;
+  FechaFinMatriculaAnticipada?: string | null;
 };
 
 type Periodo = {
@@ -22,6 +26,7 @@ type Periodo = {
   FechaInicio: string | null;
   FechaFin: string | null;
   Activo: boolean;
+  Estado: "Activo" | "Inactivo" | "Cerrado";
   AnioNombre?: string | null;
 };
 
@@ -82,6 +87,24 @@ type Matricula = {
   GrupoNivelAcademico?: number | null;
   GrupoEspecialidad?: string | null;
   TipoAdecuacion?: string | null;
+};
+
+type MatriculaAnticipada = {
+  MatriculaAnticipadaId: number;
+  EstudianteId: number;
+  AnioLectivoId: number;
+  Grado: string | null;
+  Seccion: string | null;
+  FechaMatricula: string | null;
+  Observacion: string | null;
+  Estado: "PENDIENTE" | "COMPLETADA" | "ANULADA";
+  MatriculaId: number | null;
+  Identificacion: string;
+  Nombre: string;
+  PrimerApellido: string | null;
+  SegundoApellido: string | null;
+  AnioNombre: string;
+  AnioEstado: string;
 };
 
 type MatriculaImportResultRow = {
@@ -398,7 +421,10 @@ type MensajeSeguimiento = {
 const initialAnioForm = {
   nombre: "",
   fechaInicio: "",
-  fechaFin: ""
+  fechaFin: "",
+  matriculaAnticipadaHabilitada: false,
+  fechaInicioMatriculaAnticipada: "",
+  fechaFinMatriculaAnticipada: ""
 };
 
 const initialPeriodoForm = {
@@ -433,6 +459,15 @@ const initialMatriculaForm = {
   justificacionExcepcion: "",
   correoEnvioBoleta: "",
   observacionesDetalle: ""
+};
+
+const initialMatriculaAnticipadaForm = {
+  estudianteId: "",
+  anioLectivoId: "",
+  grado: "",
+  seccion: "",
+  fechaMatricula: "",
+  observacion: ""
 };
 
 type AcademicoNavigationState = {
@@ -849,6 +884,13 @@ function filtrarPorColumnas<T>(rows: T[], filters: Record<string, string>, value
   }));
 }
 
+function isVentanaMatriculaAnticipadaAbierta(anio: AnioLectivo) {
+  if (anio.Estado !== "Inactivo" || !anio.MatriculaAnticipadaHabilitada || !anio.FechaInicioMatriculaAnticipada || !anio.FechaFinMatriculaAnticipada) return false;
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Costa_Rica", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const today = `${parts.find((part) => part.type === "year")?.value}-${parts.find((part) => part.type === "month")?.value}-${parts.find((part) => part.type === "day")?.value}`;
+  return today >= formatDate(anio.FechaInicioMatriculaAnticipada) && today <= formatDate(anio.FechaFinMatriculaAnticipada);
+}
+
 export default function AcademicoPage({ initialTab = "anios", visibleTabs }: AcademicoPageProps) {
   const location = useLocation();
   const { user } = useAuth();
@@ -865,6 +907,9 @@ export default function AcademicoPage({ initialTab = "anios", visibleTabs }: Aca
   const [gruposCatalogo, setGruposCatalogo] = useState<Grupo[]>([]);
   const [grupos, setGrupos] = useState<Grupo[]>([]);
   const [matriculas, setMatriculas] = useState<Matricula[]>([]);
+  const [matriculasAnticipadas, setMatriculasAnticipadas] = useState<MatriculaAnticipada[]>([]);
+  const [matriculaAnticipadaForm, setMatriculaAnticipadaForm] = useState(initialMatriculaAnticipadaForm);
+  const [loadingMatriculaAnticipada, setLoadingMatriculaAnticipada] = useState(false);
   const [tiposEstudiante, setTiposEstudiante] = useState<TipoEstudiante[]>([]);
   const [tiposAdecuacion, setTiposAdecuacion] = useState<TipoAdecuacion[]>([]);
   const [adecuaciones, setAdecuaciones] = useState<AdecuacionItem[]>([]);
@@ -989,8 +1034,8 @@ export default function AcademicoPage({ initialTab = "anios", visibleTabs }: Aca
   const [horarioColumnFilters, setHorarioColumnFilters] = useState<Record<string, string>>({});
   const [fechaClaseColumnFilters, setFechaClaseColumnFilters] = useState<Record<string, string>>({});
 
-  const [incluirAniosInactivos, setIncluirAniosInactivos] = useState(false);
-  const [incluirPeriodosInactivos, setIncluirPeriodosInactivos] = useState(false);
+  const [incluirAniosInactivos, setIncluirAniosInactivos] = useState(true);
+  const [incluirPeriodosInactivos, setIncluirPeriodosInactivos] = useState(true);
   const [incluirGruposInactivos, setIncluirGruposInactivos] = useState(false);
   const [incluirMatriculasInactivas, setIncluirMatriculasInactivas] = useState(false);
   const [incluirTiposEstudianteInactivos, setIncluirTiposEstudianteInactivos] = useState(false);
@@ -1196,6 +1241,11 @@ export default function AcademicoPage({ initialTab = "anios", visibleTabs }: Aca
     });
     setMatriculas(response.data?.data || []);
     setMatriculaHasSearched(true);
+  }
+
+  async function loadMatriculasAnticipadas() {
+    const response = await api.get("/academico/matriculas-anticipadas");
+    setMatriculasAnticipadas(response.data?.data || []);
   }
 
   async function loadEspecialidades(query = "", incluirInactivas = incluirEspecialidadesInactivas) {
@@ -1499,6 +1549,7 @@ export default function AcademicoPage({ initialTab = "anios", visibleTabs }: Aca
           break;
         case "matriculas":
           await Promise.all([loadCatalogos(), loadMatriculas(matriculaSearch, incluirMatriculasInactivas)]);
+          await Promise.all([loadAnios(anioSearch, true), loadMatriculasAnticipadas()]);
           break;
         case "tiposEstudiante":
           await loadTiposEstudiante(tipoEstudianteSearch, incluirTiposEstudianteInactivos);
@@ -1812,7 +1863,10 @@ function resetMatriculaForm() {
       const payload = {
         nombre: anioForm.nombre,
         fechaInicio: anioForm.fechaInicio,
-        fechaFin: anioForm.fechaFin
+        fechaFin: anioForm.fechaFin,
+        matriculaAnticipadaHabilitada: anioForm.matriculaAnticipadaHabilitada,
+        fechaInicioMatriculaAnticipada: anioForm.matriculaAnticipadaHabilitada ? anioForm.fechaInicioMatriculaAnticipada : null,
+        fechaFinMatriculaAnticipada: anioForm.matriculaAnticipadaHabilitada ? anioForm.fechaFinMatriculaAnticipada : null
       };
 
       if (editingAnioId !== null) {
@@ -1969,6 +2023,58 @@ function resetMatriculaForm() {
     } finally {
       setLoadingMatricula(false);
     }
+  }
+
+  async function handleMatriculaAnticipadaSubmit(e: FormEvent) {
+    e.preventDefault();
+    clearMessages();
+    setLoadingMatriculaAnticipada(true);
+    try {
+      await api.post("/academico/matriculas-anticipadas", {
+        estudianteId: Number(matriculaAnticipadaForm.estudianteId),
+        anioLectivoId: Number(matriculaAnticipadaForm.anioLectivoId),
+        grado: matriculaAnticipadaForm.grado.trim() || null,
+        seccion: matriculaAnticipadaForm.seccion.trim() || null,
+        fechaMatricula: matriculaAnticipadaForm.fechaMatricula || null,
+        observacion: matriculaAnticipadaForm.observacion.trim() || null
+      });
+      setMatriculaAnticipadaForm(initialMatriculaAnticipadaForm);
+      setMessage("Pre matrícula anticipada registrada. El grupo se asignará al formalizar la matrícula.");
+      await loadMatriculasAnticipadas();
+    } catch (error: any) {
+      setErrorMessage(error?.response?.data?.message || "No se pudo registrar la pre matrícula anticipada");
+    } finally {
+      setLoadingMatriculaAnticipada(false);
+    }
+  }
+
+  async function handleAnularMatriculaAnticipada(id: number) {
+    clearMessages();
+    try {
+      await api.delete(`/academico/matriculas-anticipadas/${id}`);
+      setMessage("Pre matrícula anulada");
+      await loadMatriculasAnticipadas();
+    } catch (error: any) {
+      setErrorMessage(error?.response?.data?.message || "No se pudo anular la pre matrícula");
+    }
+  }
+
+  function handleFormalizarMatriculaAnticipada(item: MatriculaAnticipada) {
+    if (item.AnioEstado !== "Activo") return;
+    setTab("matriculas");
+    openSection("matriculas");
+    setEditingMatriculaId(null);
+    setMatriculaForm({
+      ...initialMatriculaForm,
+      estudianteId: String(item.EstudianteId),
+      anioLectivoId: String(item.AnioLectivoId),
+      fechaMatricula: formatDate(item.FechaMatricula),
+      nivelAcademico: item.Grado && /^\d+$/.test(item.Grado) ? item.Grado : "",
+      seccionTexto: item.Seccion || ""
+    });
+    setMatriculaStudentSearch(`${item.Identificacion} - ${getStudentFullName(item)}`);
+    setReactivableMatriculaId(null);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   async function handleDescargarPlantillaMatriculas() {
@@ -3063,7 +3169,10 @@ function resetMatriculaForm() {
     setAnioForm({
       nombre: item.Nombre || "",
       fechaInicio: formatDate(item.FechaInicio),
-      fechaFin: formatDate(item.FechaFin)
+      fechaFin: formatDate(item.FechaFin),
+      matriculaAnticipadaHabilitada: Boolean(item.MatriculaAnticipadaHabilitada),
+      fechaInicioMatriculaAnticipada: formatDate(item.FechaInicioMatriculaAnticipada),
+      fechaFinMatriculaAnticipada: formatDate(item.FechaFinMatriculaAnticipada)
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -3306,21 +3415,6 @@ function resetMatriculaForm() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  async function handleDeleteAnio(id: number) {
-    const confirmado = window.confirm("¿Deseás eliminar este año lectivo?");
-    if (!confirmado) return;
-    clearMessages();
-
-    try {
-      await api.delete(`/academico/anios-lectivos/${id}`);
-      setMessage("Año lectivo eliminado correctamente");
-      if (editingAnioId === id) resetAnioForm();
-      await Promise.all([loadAnios(anioSearch, incluirAniosInactivos), loadCatalogos()]);
-    } catch (error: any) {
-      setErrorMessage(error?.response?.data?.message || "No se pudo eliminar el año lectivo");
-    }
-  }
-
   async function handleReactivateAnio(id: number) {
     clearMessages();
     try {
@@ -3329,6 +3423,29 @@ function resetMatriculaForm() {
       await Promise.all([loadAnios(anioSearch, incluirAniosInactivos), loadCatalogos()]);
     } catch (error: any) {
       setErrorMessage(error?.response?.data?.message || "No se pudo reactivar el año lectivo");
+    }
+  }
+
+  async function handleCerrarAnio(id: number) {
+    if (!window.confirm("Al cerrar el año, sus períodos activos también se cerrarán y todas sus gestiones quedarán solo para consulta. ¿Continuar?")) return;
+    clearMessages();
+    try {
+      await api.patch(`/academico/anios-lectivos/${id}/cerrar`);
+      setMessage("Año lectivo cerrado correctamente");
+      await Promise.all([loadAnios(anioSearch, incluirAniosInactivos), loadPeriodos(periodoSearch, incluirPeriodosInactivos), loadCatalogos()]);
+    } catch (error: any) {
+      setErrorMessage(error?.response?.data?.message || "No se pudo cerrar el año lectivo");
+    }
+  }
+
+  async function handleReabrirAnio(id: number) {
+    clearMessages();
+    try {
+      await api.patch(`/academico/anios-lectivos/${id}/reabrir`);
+      setMessage("Año lectivo reabierto correctamente");
+      await Promise.all([loadAnios(anioSearch, incluirAniosInactivos), loadPeriodos(periodoSearch, incluirPeriodosInactivos), loadCatalogos()]);
+    } catch (error: any) {
+      setErrorMessage(error?.response?.data?.message || "No se pudo reabrir el año lectivo");
     }
   }
 
@@ -4653,6 +4770,16 @@ function resetMatriculaForm() {
                   Fecha fin
                   <input type="date" value={anioForm.fechaFin} onChange={(e) => setAnioForm({ ...anioForm, fechaFin: e.target.value })} />
                 </label>
+                {(editingAnioId === null || anios.find((item) => item.AnioLectivoId === editingAnioId)?.Estado === "Inactivo") && <>
+                  <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <input type="checkbox" checked={anioForm.matriculaAnticipadaHabilitada} onChange={(e) => setAnioForm({ ...anioForm, matriculaAnticipadaHabilitada: e.target.checked })} />
+                    Habilitar matrícula anticipada sin cerrar el año anterior
+                  </label>
+                  {anioForm.matriculaAnticipadaHabilitada && <>
+                    <label>Inicio de matrícula anticipada<input type="date" value={anioForm.fechaInicioMatriculaAnticipada} onChange={(e) => setAnioForm({ ...anioForm, fechaInicioMatriculaAnticipada: e.target.value })} /></label>
+                    <label>Fin de matrícula anticipada<input type="date" value={anioForm.fechaFinMatriculaAnticipada} onChange={(e) => setAnioForm({ ...anioForm, fechaFinMatriculaAnticipada: e.target.value })} /></label>
+                  </>}
+                </>}
                 <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
                   <button className="primary-btn" disabled={loadingAnio}>
                     {loadingAnio ? (editingAnioId !== null ? "Actualizando..." : "Guardando...") : (editingAnioId !== null ? "Actualizar" : "Guardar")}
@@ -4700,15 +4827,15 @@ function resetMatriculaForm() {
                         <td>{item.Nombre}</td>
                         <td>{formatDate(item.FechaInicio)}</td>
                         <td>{formatDate(item.FechaFin)}</td>
-                        <td>{item.Activo ? "Activo" : "Inactivo"}</td>
+                        <td>{item.Estado || (item.Activo ? "Activo" : "Inactivo")}{item.MatriculaAnticipadaHabilitada && <small style={{ display: "block" }}>Matrícula anticipada: {formatDate(item.FechaInicioMatriculaAnticipada)} – {formatDate(item.FechaFinMatriculaAnticipada)}</small>}</td>
                         <td>
                           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                            <button type="button" onClick={() => handleEditAnio(item)} style={{ border: "1px solid #bfdbfe", background: "#eff6ff", color: "#1d4ed8", borderRadius: "8px", padding: "6px 10px", cursor: "pointer" }}>Editar</button>
-                            {item.Activo ? (
-                              <button type="button" onClick={() => handleDeleteAnio(item.AnioLectivoId)} style={{ border: "1px solid #fecaca", background: "#fef2f2", color: "#b91c1c", borderRadius: "8px", padding: "6px 10px", cursor: "pointer" }}>Eliminar</button>
-                            ) : (
+                            {item.Estado === "Activo" && <button type="button" onClick={() => handleCerrarAnio(item.AnioLectivoId)} style={{ border: "1px solid #fed7aa", background: "#fff7ed", color: "#c2410c", borderRadius: "8px", padding: "6px 10px", cursor: "pointer" }}>Cerrar año</button>}
+                            {item.Estado === "Cerrado" && user?.roles?.includes("SUPER_ADMIN") && <button type="button" onClick={() => handleReabrirAnio(item.AnioLectivoId)} style={{ border: "1px solid #bbf7d0", background: "#ecfdf3", color: "#166534", borderRadius: "8px", padding: "6px 10px", cursor: "pointer" }}>Reabrir</button>}
+                            {item.Estado !== "Cerrado" && <button type="button" onClick={() => handleEditAnio(item)} style={{ border: "1px solid #bfdbfe", background: "#eff6ff", color: "#1d4ed8", borderRadius: "8px", padding: "6px 10px", cursor: "pointer" }}>Editar</button>}
+                            {item.Estado === "Inactivo" ? (
                               <button type="button" onClick={() => handleReactivateAnio(item.AnioLectivoId)} style={{ border: "1px solid #bbf7d0", background: "#ecfdf3", color: "#166534", borderRadius: "8px", padding: "6px 10px", cursor: "pointer" }}>Reactivar</button>
-                            )}
+                            ) : null}
                           </div>
                         </td>
                       </tr>
@@ -4800,15 +4927,15 @@ function resetMatriculaForm() {
                         <td>{item.NumeroOrden}</td>
                         <td>{formatDate(item.FechaInicio)}</td>
                         <td>{formatDate(item.FechaFin)}</td>
-                        <td>{item.Activo ? "Activo" : "Inactivo"}</td>
+                        <td>{item.Estado || (item.Activo ? "Activo" : "Inactivo")}</td>
                         <td>
                           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                            <button type="button" onClick={() => handleEditPeriodo(item)} style={{ border: "1px solid #bfdbfe", background: "#eff6ff", color: "#1d4ed8", borderRadius: "8px", padding: "6px 10px", cursor: "pointer" }}>Editar</button>
-                            {item.Activo ? (
+                            {item.Estado !== "Cerrado" && <button type="button" onClick={() => handleEditPeriodo(item)} style={{ border: "1px solid #bfdbfe", background: "#eff6ff", color: "#1d4ed8", borderRadius: "8px", padding: "6px 10px", cursor: "pointer" }}>Editar</button>}
+                            {item.Estado === "Activo" ? (
                               <button type="button" onClick={() => handleDeletePeriodo(item.PeriodoId)} style={{ border: "1px solid #fecaca", background: "#fef2f2", color: "#b91c1c", borderRadius: "8px", padding: "6px 10px", cursor: "pointer" }}>Eliminar</button>
-                            ) : (
+                            ) : item.Estado === "Inactivo" ? (
                               <button type="button" onClick={() => handleReactivatePeriodo(item.PeriodoId)} style={{ border: "1px solid #bbf7d0", background: "#ecfdf3", color: "#166534", borderRadius: "8px", padding: "6px 10px", cursor: "pointer" }}>Reactivar</button>
-                            )}
+                            ) : null}
                           </div>
                         </td>
                       </tr>
@@ -4921,6 +5048,28 @@ function resetMatriculaForm() {
 
         {tab === "matriculas" && (
           <div className={isSectionOpen("matriculas") ? "two-col" : "stack"}>
+            <section className="card" style={{ marginBottom: 0, gridColumn: "1 / -1" }}>
+              <h3>Matrícula anticipada</h3>
+              <p>Disponible solo durante las fechas configuradas en un año inactivo. El grado y la sección son opcionales; el grupo se asigna cuando el año se active.</p>
+              <form className="form" onSubmit={handleMatriculaAnticipadaSubmit} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "12px" }}>
+                <label>Estudiante *<select required value={matriculaAnticipadaForm.estudianteId} onChange={(e) => setMatriculaAnticipadaForm({ ...matriculaAnticipadaForm, estudianteId: e.target.value })}><option value="">Seleccione</option>{estudiantes.filter((item) => item.Activo).map((item) => <option key={item.EstudianteId} value={item.EstudianteId}>{getStudentCatalogLabel(item)}</option>)}</select></label>
+                <label>Año lectivo *<select required value={matriculaAnticipadaForm.anioLectivoId} onChange={(e) => setMatriculaAnticipadaForm({ ...matriculaAnticipadaForm, anioLectivoId: e.target.value })}><option value="">Seleccione</option>{anios.filter(isVentanaMatriculaAnticipadaAbierta).map((item) => <option key={item.AnioLectivoId} value={item.AnioLectivoId}>{item.Nombre} ({formatDate(item.FechaInicioMatriculaAnticipada)} al {formatDate(item.FechaFinMatriculaAnticipada)})</option>)}</select></label>
+                <label>Grado (opcional)<input value={matriculaAnticipadaForm.grado} onChange={(e) => setMatriculaAnticipadaForm({ ...matriculaAnticipadaForm, grado: e.target.value })} maxLength={50} /></label>
+                <label>Sección (opcional)<input value={matriculaAnticipadaForm.seccion} onChange={(e) => setMatriculaAnticipadaForm({ ...matriculaAnticipadaForm, seccion: e.target.value })} maxLength={50} /></label>
+                <label>Fecha de registro<input type="date" value={matriculaAnticipadaForm.fechaMatricula} onChange={(e) => setMatriculaAnticipadaForm({ ...matriculaAnticipadaForm, fechaMatricula: e.target.value })} /></label>
+                <label>Observación<input value={matriculaAnticipadaForm.observacion} onChange={(e) => setMatriculaAnticipadaForm({ ...matriculaAnticipadaForm, observacion: e.target.value })} maxLength={500} /></label>
+                <div style={{ alignSelf: "end" }}><button className="primary-btn" disabled={loadingMatriculaAnticipada || !anios.some(isVentanaMatriculaAnticipadaAbierta)}>{loadingMatriculaAnticipada ? "Guardando..." : "Registrar pre matrícula"}</button></div>
+              </form>
+              {!anios.some(isVentanaMatriculaAnticipadaAbierta) && <p style={{ marginTop: "10px" }}>No hay una ventana de matrícula anticipada abierta en este momento.</p>}
+              <div className="table-wrap" style={{ marginTop: "16px" }}><table><thead><tr><th>Estudiante</th><th>Año</th><th>Grado</th><th>Sección</th><th>Fecha</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>
+                {matriculasAnticipadas.map((item) => {
+                  const year = anios.find((anio) => anio.AnioLectivoId === item.AnioLectivoId);
+                  const canCancel = item.Estado === "PENDIENTE" && Boolean(year && isVentanaMatriculaAnticipadaAbierta(year));
+                  return <tr key={item.MatriculaAnticipadaId}><td>{item.Identificacion} — {getStudentFullName(item)}</td><td>{item.AnioNombre}</td><td>{item.Grado || "—"}</td><td>{item.Seccion || "—"}</td><td>{formatDate(item.FechaMatricula)}</td><td>{item.Estado === "COMPLETADA" ? `Matriculada (#${item.MatriculaId})` : item.Estado === "ANULADA" ? "Anulada" : "Pendiente de grupo"}</td><td>{canCancel && <button type="button" onClick={() => handleAnularMatriculaAnticipada(item.MatriculaAnticipadaId)} style={{ border: "1px solid #fecaca", background: "#fef2f2", color: "#b91c1c", borderRadius: "8px", padding: "6px 10px", cursor: "pointer" }}>Anular</button>}{item.Estado === "PENDIENTE" && item.AnioEstado === "Activo" && <button type="button" onClick={() => handleFormalizarMatriculaAnticipada(item)} style={{ border: "1px solid #bbf7d0", background: "#ecfdf3", color: "#166534", borderRadius: "8px", padding: "6px 10px", cursor: "pointer", marginLeft: "6px" }}>Asignar grupo y formalizar</button>}</td></tr>;
+                })}
+                {!matriculasAnticipadas.length && <tr><td colSpan={7} style={{ textAlign: "center", padding: "14px" }}>No hay pre matrículas anticipadas</td></tr>}
+              </tbody></table></div>
+            </section>
             <section className="card" style={{ marginBottom: 0 }}>
               {isSectionOpen("matriculas") ? (
                 <>

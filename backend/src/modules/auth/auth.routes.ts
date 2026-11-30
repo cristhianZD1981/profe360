@@ -1,7 +1,7 @@
 import { Router } from "express";
 import jwt from "jsonwebtoken";
 import { createHash, randomBytes } from "crypto";
-import { getPool, sql } from "../../config/database";
+import { getPool, sql, timedQuery } from "../../config/database";
 import { env } from "../../config/env";
 import { comparePassword, hashPassword } from "../../utils/password";
 import { badRequest, ok } from "../../utils/http";
@@ -9,6 +9,48 @@ import { requireAuth } from "../../middlewares/auth.middleware";
 import { sendEmail } from "../../services/email.service";
 
 const router = Router();
+
+type InstitutionAccess = {
+  institucionId: number;
+  sedeId: number | null;
+  institucionNombre: string | null;
+  institucionNombreComercial: string | null;
+  institucionLogoUrl: string | null;
+  roles: string[];
+};
+
+type UserContext = {
+  institucionId: number | null;
+  institucionNombre: string | null;
+  institucionNombreComercial: string | null;
+  institucionLogoUrl: string | null;
+  rolActivo: string;
+};
+
+function buildUserContexts(globalRoles: string[], accesses: InstitutionAccess[]): UserContext[] {
+  const contexts: UserContext[] = [];
+  if (globalRoles.includes("SUPER_ADMIN")) {
+    contexts.push({
+      institucionId: null,
+      institucionNombre: null,
+      institucionNombreComercial: "Acceso global",
+      institucionLogoUrl: null,
+      rolActivo: "SUPER_ADMIN"
+    });
+  }
+  for (const access of accesses) {
+    for (const role of access.roles) {
+      contexts.push({
+        institucionId: access.institucionId,
+        institucionNombre: access.institucionNombre,
+        institucionNombreComercial: access.institucionNombreComercial,
+        institucionLogoUrl: access.institucionLogoUrl,
+        rolActivo: role
+      });
+    }
+  }
+  return contexts;
+}
 
 function normalizeCorreo(value: string) {
   return String(value || "").trim().toLowerCase();
@@ -82,9 +124,67 @@ function buildPasswordChangedHtml(params: {
   `;
 }
 
-async function getUserPayloadById(usuarioId: number) {
+async function getInstitutionAccesses(usuarioId: number): Promise<InstitutionAccess[]> {
   const pool = await getPool();
+  const result = await pool.request()
+    .input("usuarioId", sql.Int, usuarioId)
+    .query(`
+      SELECT
+        ui.InstitucionId,
+        ui.SedeId,
+        i.Nombre AS InstitucionNombre,
+        i.NombreComercial AS InstitucionNombreComercial,
+        i.LogoUrl AS InstitucionLogoUrl,
+        r.Nombre AS Rol
+      FROM dbo.UsuarioInstitucion ui
+      INNER JOIN dbo.Institucion i
+        ON i.InstitucionId = ui.InstitucionId
+      LEFT JOIN dbo.UsuarioInstitucionRol uir
+        ON uir.UsuarioInstitucionId = ui.UsuarioInstitucionId
+       AND uir.Activo = 1
+      LEFT JOIN dbo.Rol r
+        ON r.RolId = uir.RolId
+       AND r.Activo = 1
+      WHERE ui.UsuarioId = @usuarioId
+        AND ui.Activo = 1
+        AND i.Activo = 1
+      ORDER BY i.NombreComercial, i.Nombre, ui.InstitucionId, r.Nombre
+    `);
 
+  const accesses = new Map<number, InstitutionAccess>();
+  for (const row of result.recordset) {
+    const institucionId = Number(row.InstitucionId);
+    if (!accesses.has(institucionId)) {
+      accesses.set(institucionId, {
+        institucionId,
+        sedeId: row.SedeId == null ? null : Number(row.SedeId),
+        institucionNombre: row.InstitucionNombre ?? null,
+        institucionNombreComercial: row.InstitucionNombreComercial ?? null,
+        institucionLogoUrl: row.InstitucionLogoUrl ?? null,
+        roles: []
+      });
+    }
+    if (row.Rol) accesses.get(institucionId)!.roles.push(String(row.Rol));
+  }
+  return [...accesses.values()].filter((access) => access.roles.length > 0);
+}
+
+async function getGlobalRoles(usuarioId: number): Promise<string[]> {
+  const pool = await getPool();
+  const rolesResult = await pool.request()
+    .input("usuarioId", sql.Int, usuarioId)
+    .query(`
+      SELECT r.Nombre
+      FROM dbo.UsuarioRol ur
+      INNER JOIN dbo.Rol r ON r.RolId = ur.RolId AND r.Activo = 1
+      WHERE ur.UsuarioId = @usuarioId AND ur.Activo = 1
+        AND r.Nombre = N'SUPER_ADMIN'
+    `);
+  return rolesResult.recordset.map((row) => String(row.Nombre));
+}
+
+async function getUserPayloadById(usuarioId: number, selectedInstitutionId: number | null, selectedRole: string) {
+  const pool = await getPool();
   const userResult = await pool.request()
     .input("usuarioId", sql.Int, usuarioId)
     .query(`
@@ -98,40 +198,48 @@ async function getUserPayloadById(usuarioId: number) {
         u.SegundoApellido,
         u.NumeroCedula,
         u.Activo,
-        ISNULL(u.DebeCambiarPassword, 0) AS DebeCambiarPassword,
-        i.Nombre AS InstitucionNombre,
-        i.NombreComercial AS InstitucionNombreComercial,
-        i.LogoUrl AS InstitucionLogoUrl
+        ISNULL(u.DebeCambiarPassword, 0) AS DebeCambiarPassword
       FROM dbo.Usuario u
-      LEFT JOIN dbo.Institucion i
-        ON i.InstitucionId = u.InstitucionId
       WHERE u.UsuarioId = @usuarioId
     `);
-
   if (!userResult.recordset.length) return null;
   const user = userResult.recordset[0];
+  if (!user.Activo) return null;
+  const globalRoles = await getGlobalRoles(usuarioId);
+  const accesses = await getInstitutionAccesses(usuarioId);
+  const isGlobalContext = selectedRole === "SUPER_ADMIN" && selectedInstitutionId == null;
+  const activeAccess = selectedInstitutionId == null
+    ? null
+    : accesses.find((item) => item.institucionId === selectedInstitutionId) || null;
 
-  const rolesResult = await pool.request()
-    .input("usuarioId", sql.Int, user.UsuarioId)
-    .query(`
-      SELECT r.Nombre
-      FROM dbo.UsuarioRol ur
-      INNER JOIN dbo.Rol r
-        ON r.RolId = ur.RolId
-      WHERE ur.UsuarioId = @usuarioId
-        AND ur.Activo = 1
-    `);
+  if (isGlobalContext && !globalRoles.includes("SUPER_ADMIN")) return null;
+  if (!isGlobalContext && (!selectedRole || selectedRole === "SUPER_ADMIN" || !activeAccess?.roles.includes(selectedRole))) return null;
+
+  const institutionId = isGlobalContext ? null : activeAccess!.institucionId;
+  const institutionResult = institutionId == null
+    ? { recordset: [] as any[] }
+    : await pool.request()
+      .input("institucionId", sql.Int, institutionId)
+      .query(`
+        SELECT TOP 1 Nombre, NombreComercial, LogoUrl
+        FROM dbo.Institucion
+        WHERE InstitucionId = @institucionId
+      `);
+  const institution = institutionResult.recordset[0] || null;
 
   return {
     userId: user.UsuarioId,
     correo: user.Correo,
-    institucionId: user.InstitucionId,
-    sedeId: user.SedeId,
-    roles: rolesResult.recordset.map((row) => row.Nombre as string),
+    institucionId: institutionId,
+    sedeId: activeAccess?.sedeId ?? (isGlobalContext ? user.SedeId : null),
+    roles: [selectedRole],
+    rolActivo: selectedRole,
     nombre: `${user.Nombre ?? ""} ${user.PrimerApellido ?? ""}`.trim(),
-    institucionNombre: user.InstitucionNombre,
-    institucionNombreComercial: user.InstitucionNombreComercial,
-    institucionLogoUrl: user.InstitucionLogoUrl,
+    institucionNombre: activeAccess?.institucionNombre ?? institution?.Nombre ?? null,
+    institucionNombreComercial: activeAccess?.institucionNombreComercial ?? institution?.NombreComercial ?? null,
+    institucionLogoUrl: activeAccess?.institucionLogoUrl ?? institution?.LogoUrl ?? null,
+    instituciones: accesses,
+    contextos: buildUserContexts(globalRoles, accesses),
     numeroCedula: user.NumeroCedula ?? null,
     debeCambiarPassword: !!user.DebeCambiarPassword
   };
@@ -140,9 +248,10 @@ async function getUserPayloadById(usuarioId: number) {
 async function getUserByCorreo(correo: string) {
   const pool = await getPool();
 
-  const result = await pool.request()
-    .input("correo", sql.NVarChar, normalizeCorreo(correo))
-    .query(`
+  const result = await timedQuery("auth.usuario.porCorreo", () =>
+    pool.request()
+      .input("correo", sql.NVarChar, normalizeCorreo(correo))
+      .query(`
       SELECT TOP 1
         u.UsuarioId,
         u.InstitucionId,
@@ -161,8 +270,9 @@ async function getUserByCorreo(correo: string) {
       FROM dbo.Usuario u
       LEFT JOIN dbo.Institucion i
         ON i.InstitucionId = u.InstitucionId
-      WHERE LOWER(u.Correo) = @correo
-    `);
+      WHERE u.Correo = @correo
+    `)
+  );
 
   return result.recordset[0] || null;
 }
@@ -228,30 +338,42 @@ router.post("/login", async (req, res) => {
       return res.status(401).json({ ok: false, message: "Credenciales inválidas" });
     }
 
-    const rolesResult = await getPool().then((pool) =>
-      pool.request()
-        .input("usuarioId", sql.Int, user.UsuarioId)
-        .query(`
-          SELECT r.Nombre
-          FROM dbo.UsuarioRol ur
-          INNER JOIN dbo.Rol r ON r.RolId = ur.RolId
-          WHERE ur.UsuarioId = @usuarioId AND ur.Activo = 1
-        `)
-    );
+    const globalRoles = await getGlobalRoles(Number(user.UsuarioId));
+    const availableInstitutions = await getInstitutionAccesses(Number(user.UsuarioId));
+    const contexts = buildUserContexts(globalRoles, availableInstitutions);
+    const requestedRole = String(req.body?.rolActivo || "").trim();
+    const requestedInstitutionId = req.body?.institucionId == null || req.body?.institucionId === ""
+      ? null
+      : Number(req.body.institucionId);
 
-    const payload = {
-      userId: user.UsuarioId,
-      correo: user.Correo,
-      institucionId: user.InstitucionId,
-      sedeId: user.SedeId,
-      roles: rolesResult.recordset.map((row) => row.Nombre as string),
-      nombre: `${user.Nombre ?? ""} ${user.PrimerApellido ?? ""}`.trim(),
-      institucionNombre: user.InstitucionNombre,
-      institucionNombreComercial: user.InstitucionNombreComercial,
-      institucionLogoUrl: user.InstitucionLogoUrl,
-      numeroCedula: user.NumeroCedula ?? null,
-      debeCambiarPassword: !!user.DebeCambiarPassword
-    };
+    if (!contexts.length) {
+      return res.status(403).json({ ok: false, message: "Tu cuenta no tiene un centro educativo activo asignado" });
+    }
+
+    if (!requestedRole && contexts.length > 1) {
+      return ok(res, {
+        requiereSeleccionContexto: true,
+        contextos: contexts
+      });
+    }
+
+    let selectedContext: UserContext | undefined;
+    if (requestedRole) {
+      selectedContext = contexts.find((context) =>
+        context.rolActivo === requestedRole && context.institucionId === requestedInstitutionId
+      );
+    } else if (requestedInstitutionId != null) {
+      const candidates = contexts.filter((context) => context.institucionId === requestedInstitutionId);
+      if (candidates.length === 1) selectedContext = candidates[0];
+      else if (candidates.length > 1) return ok(res, { requiereSeleccionContexto: true, contextos: candidates });
+    } else if (contexts.length === 1) {
+      selectedContext = contexts[0];
+    }
+
+    if (!selectedContext) return res.status(403).json({ ok: false, message: "No tenés acceso a ese centro y rol" });
+
+    const payload = await getUserPayloadById(Number(user.UsuarioId), selectedContext.institucionId, selectedContext.rolActivo);
+    if (!payload) return res.status(403).json({ ok: false, message: "No tenés acceso activo a ese centro y rol" });
 
     const token = jwt.sign(
       payload,
@@ -355,7 +477,7 @@ router.post("/reset-password", async (req, res) => {
         WHERE t.TokenHash = @tokenHash
           AND t.UsedAt IS NULL
           AND t.ExpiresAt >= SYSDATETIME()
-          AND LOWER(u.Correo) = @correo
+          AND u.Correo = @correo
           AND u.NumeroCedula = @numeroCedula
       `);
 
@@ -500,7 +622,11 @@ Este correo es automático, por favor no responder.`
       console.error("No se pudo enviar correo de confirmación de cambio de clave:", mailError);
     }
 
-    const payload = await getUserPayloadById(usuarioId);
+    const payload = await getUserPayloadById(
+      usuarioId,
+      req.auth?.institucionId == null ? null : Number(req.auth.institucionId),
+      String(req.auth?.rolActivo || req.auth?.roles?.[0] || "")
+    );
     const token = jwt.sign(
       payload as object,
       process.env.JWT_SECRET || "dev_secret_change_me",
@@ -514,13 +640,74 @@ Este correo es automático, por favor no responder.`
   }
 });
 
+router.post("/switch-context", requireAuth, async (req, res) => {
+  try {
+    const usuarioId = Number(req.auth?.userId || 0);
+    const institucionId = req.body?.institucionId == null || req.body?.institucionId === ""
+      ? null
+      : Number(req.body.institucionId);
+    const rolActivo = String(req.body?.rolActivo || "").trim();
+    if (!usuarioId || !rolActivo || (institucionId != null && (!Number.isInteger(institucionId) || institucionId <= 0))) {
+      return badRequest(res, "Seleccioná un centro educativo y un rol válidos");
+    }
+
+    const payload = await getUserPayloadById(usuarioId, institucionId, rolActivo);
+    if (!payload || !payload.roles.length) {
+      return res.status(403).json({ ok: false, message: "No tenés acceso activo a ese centro y rol" });
+    }
+
+    const token = jwt.sign(
+      payload as object,
+      process.env.JWT_SECRET || "dev_secret_change_me",
+      { expiresIn: "8h" }
+    );
+    return ok(res, { token, user: payload }, "Centro educativo y rol cambiados correctamente");
+  } catch (error) {
+    console.error("Error al cambiar de centro y rol:", error);
+    return res.status(500).json({ ok: false, message: "No se pudo cambiar el centro y rol" });
+  }
+});
+
+router.post("/switch-institution", requireAuth, async (req, res) => {
+  try {
+    const usuarioId = Number(req.auth?.userId || 0);
+    const institucionId = Number(req.body?.institucionId || 0);
+    if (!usuarioId || !Number.isInteger(institucionId) || institucionId <= 0) {
+      return badRequest(res, "institucionId es obligatorio y debe ser válido");
+    }
+    const accesses = await getInstitutionAccesses(usuarioId);
+    const access = accesses.find((item) => item.institucionId === institucionId);
+    if (!access) return res.status(403).json({ ok: false, message: "No tenés acceso activo a ese centro educativo" });
+    const currentRole = String(req.auth?.rolActivo || "");
+    const rolActivo = req.body?.rolActivo
+      ? String(req.body.rolActivo)
+      : access.roles.includes(currentRole)
+        ? currentRole
+        : access.roles.length === 1
+          ? access.roles[0]
+          : "";
+    if (!rolActivo) return res.status(409).json({ ok: false, message: "Seleccioná también el rol para este centro" });
+    const payload = await getUserPayloadById(usuarioId, institucionId, rolActivo);
+    if (!payload) return res.status(403).json({ ok: false, message: "No tenés acceso activo a ese centro y rol" });
+    const token = jwt.sign(payload as object, process.env.JWT_SECRET || "dev_secret_change_me", { expiresIn: "8h" });
+    return ok(res, { token, user: payload }, "Centro educativo cambiado correctamente");
+  } catch (error) {
+    console.error("Error al cambiar de centro educativo:", error);
+    return res.status(500).json({ ok: false, message: "No se pudo cambiar el centro educativo" });
+  }
+});
+
 router.get("/me", requireAuth, async (req, res) => {
   try {
     if (!req.auth?.userId) {
       return res.status(401).json({ ok: false, message: "No autenticado" });
     }
 
-    const payload = await getUserPayloadById(req.auth.userId);
+    const payload = await getUserPayloadById(
+      req.auth.userId,
+      req.auth.institucionId == null ? null : Number(req.auth.institucionId),
+      String(req.auth.rolActivo || req.auth.roles?.[0] || "")
+    );
     if (!payload) {
       return res.status(404).json({ ok: false, message: "Usuario no encontrado" });
     }

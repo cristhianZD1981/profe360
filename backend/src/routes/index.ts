@@ -13,6 +13,7 @@ import notificacionesRoutes from "../modules/notificaciones/notificaciones.route
 import archivosRoutes from "../modules/archivos/archivos.routes";
 import academicoRoutes from "../modules/academico/academico.routes";
 import horariosRoutes from "../modules/horarios/horarios.routes";
+import horariosCuidadosRoutes from "../modules/horarios-cuidados/horarios-cuidados.routes";
 import boletasRoutes from "../modules/boletas/boletas.routes";
 import evaluacionRoutes from "../modules/evaluacion/evaluacion.routes";
 import gestionProfeRoutes from "../modules/gestion-profe/gestion-profe.routes";
@@ -23,9 +24,13 @@ import seguimientoEvaluacionRoutes from "../modules/seguimiento-evaluacion/segui
 import assistantRoutes from "../modules/assistant/assistant.routes";
 import gruposClaseRoutes from "../modules/grupos-clase/grupos-clase.routes";
 import periodosProfesorRoutes from "../modules/periodos-profesor/periodos-profesor.routes";
+import portalFamiliaRoutes from "../modules/portal-familia/portal-familia.routes";
 import webhooksRoutes from "../modules/webhooks/webhooks.routes";
+import { guardAcademicYearWrites } from "../middlewares/academic-year-write.middleware";
 
 const router = Router();
+
+router.use(guardAcademicYearWrites);
 
 router.use("/health", healthRoutes);
 router.use("/auth", authRoutes);
@@ -41,6 +46,7 @@ router.use("/notificaciones", notificacionesRoutes);
 router.use("/archivos", archivosRoutes);
 router.use("/academico", academicoRoutes);
 router.use("/horarios", horariosRoutes);
+router.use("/horarios-cuidados", horariosCuidadosRoutes);
 router.use("/boletas", boletasRoutes);
 router.use("/evaluacion", evaluacionRoutes);
 router.use("/gestion-profe", gestionProfeRoutes);
@@ -51,6 +57,7 @@ router.use("/seguimiento-evaluacion", seguimientoEvaluacionRoutes);
 router.use("/assistant", assistantRoutes);
 router.use("/grupos-clase", gruposClaseRoutes);
 router.use("/periodos-profesor", periodosProfesorRoutes);
+router.use("/portal-familia", portalFamiliaRoutes);
 router.use("/webhooks", webhooksRoutes);
 
 export default router;

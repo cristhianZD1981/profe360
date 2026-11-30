@@ -285,20 +285,35 @@ async function cargarBoletaMatricula(pool: any, matriculaId: number, institucion
       SELECT TOP 1 m.MatriculaId, m.EstudianteId, m.GrupoId, m.AnioLectivoId, m.Estado, m.FechaMatricula, m.Observacion,
         md.MatriculaDetalleId, md.TipoMatricula, md.NivelAcademico, md.Especialidad, md.SeccionTexto, md.RutaTransporte,
         md.EsRepitente, md.PermiteExcepcionProgresion, md.JustificacionExcepcion, md.CorreoEnvioBoleta,
-        md.Observaciones AS ObservacionesDetalle,
+        md.Observaciones AS ObservacionesDetalle, md.SolicitaBecaTransporte,
+        st.NacionalidadEncargado AS TransporteNacionalidadEncargado,
+        st.GeneroEncargado AS TransporteGeneroEncargado,
+        st.ProvinciaCodigo AS TransporteProvinciaCodigo, st.Provincia AS TransporteProvincia,
+        st.CantonCodigo AS TransporteCantonCodigo, st.Canton AS TransporteCanton,
+        st.DistritoCodigo AS TransporteDistritoCodigo, st.Distrito AS TransporteDistrito,
+        st.Poblado AS TransportePoblado, st.DistanciaKm AS TransporteDistanciaKm,
+        st.TransportePublicoAdecuado AS TransportePublicoAdecuado,
+        st.CentroEducativoMasCercano AS TransporteCentroMasCercano,
+        st.EspecialidadTecnica AS TransporteEspecialidadTecnica,
+        st.EspecialidadTecnicaNombre AS TransporteEspecialidadTecnicaNombre,
+        st.MediosTransporteJson AS TransporteMediosJson, st.CostoDiario AS TransporteCostoDiario,
         e.TipoIdentificacion, e.Identificacion, e.Nombre, e.PrimerApellido, e.SegundoApellido, e.FechaNacimiento,
-        e.AceptaWhatsAppEstudiante, e.BecaTransporte, e.Sexo, e.Correo, e.Telefono, e.FotoUrl, e.CodigoCarnet,
+        e.AceptaWhatsAppEstudiante, COALESCE(md.SolicitaBecaTransporte, e.BecaTransporte, 0) AS BecaTransporte, e.Sexo, e.Correo, e.Telefono, e.FotoUrl, e.CodigoCarnet,
         e.QrContenido, e.Nacionalidad, e.Adecuacion, e.Discapacidad, e.Enfermedad, e.RutaTransporteHabitual, e.ObservacionMedica,
         i.Nombre AS InstitucionNombre, i.NombreComercial AS InstitucionNombreComercial, i.LogoUrl, i.MembreteUrl,
         i.NombreOficialBoleta, i.RegionalEducativa, i.CircuitoEducativo,
-        g.Nombre AS GrupoNombre, g.Nivel AS GrupoNivel, g.NivelAcademico AS GrupoNivelAcademico,
-        g.Especialidad AS GrupoEspecialidad, a.Nombre AS AnioNombre
+        COALESCE(NULLIF(g.Nombre, N''), NULLIF(md.SeccionTexto, N''), N'Grupo pendiente de asignar') AS GrupoNombre,
+        g.Nivel AS GrupoNivel, COALESCE(g.NivelAcademico, md.NivelAcademico) AS GrupoNivelAcademico,
+        COALESCE(g.Especialidad, md.Especialidad) AS GrupoEspecialidad, a.Nombre AS AnioNombre,
+        NULLIF(LTRIM(RTRIM(CONCAT(ISNULL(u.Nombre, N''), N' ', ISNULL(u.PrimerApellido, N''), N' ', ISNULL(u.SegundoApellido, N'')))), N'') AS UsuarioMatriculaNombre
       FROM dbo.Matricula m
       INNER JOIN dbo.Estudiante e ON e.EstudianteId = m.EstudianteId
       INNER JOIN dbo.Institucion i ON i.InstitucionId = e.InstitucionId
-      INNER JOIN dbo.Grupo g ON g.GrupoId = m.GrupoId
+      LEFT JOIN dbo.Grupo g ON g.GrupoId = m.GrupoId
+      LEFT JOIN dbo.Usuario u ON u.UsuarioId = m.UsuarioRegistroId
       INNER JOIN dbo.AnioLectivo a ON a.AnioLectivoId = m.AnioLectivoId
       LEFT JOIN dbo.MatriculaDetalle md ON md.MatriculaId = m.MatriculaId
+      LEFT JOIN dbo.MatriculaSolicitudTransporte st ON st.MatriculaId = m.MatriculaId
       WHERE m.MatriculaId = @matriculaId AND e.InstitucionId = @institucionId
     `);
   const row = result.recordset[0];
@@ -338,7 +353,19 @@ async function cargarBoletaMatricula(pool: any, matriculaId: number, institucion
     EsRepitente: row.EsRepitente, PermiteExcepcionProgresion: row.PermiteExcepcionProgresion,
     JustificacionExcepcion: row.JustificacionExcepcion, CorreoEnvioBoleta: row.CorreoEnvioBoleta,
     ObservacionesDetalle: row.ObservacionesDetalle, GrupoNombre: row.GrupoNombre, GrupoNivel: row.GrupoNivel,
-    GrupoNivelAcademico: row.GrupoNivelAcademico, GrupoEspecialidad: row.GrupoEspecialidad, AnioNombre: row.AnioNombre
+    GrupoNivelAcademico: row.GrupoNivelAcademico, GrupoEspecialidad: row.GrupoEspecialidad, AnioNombre: row.AnioNombre,
+    UsuarioMatriculaNombre: row.UsuarioMatriculaNombre,
+    TransporteNacionalidadEncargado: row.TransporteNacionalidadEncargado,
+    TransporteGeneroEncargado: row.TransporteGeneroEncargado,
+    TransporteProvinciaCodigo: row.TransporteProvinciaCodigo, TransporteProvincia: row.TransporteProvincia,
+    TransporteCantonCodigo: row.TransporteCantonCodigo, TransporteCanton: row.TransporteCanton,
+    TransporteDistritoCodigo: row.TransporteDistritoCodigo, TransporteDistrito: row.TransporteDistrito,
+    TransportePoblado: row.TransportePoblado, TransporteDistanciaKm: row.TransporteDistanciaKm,
+    TransportePublicoAdecuado: row.TransportePublicoAdecuado,
+    TransporteCentroMasCercano: row.TransporteCentroMasCercano,
+    TransporteEspecialidadTecnica: row.TransporteEspecialidadTecnica,
+    TransporteEspecialidadTecnicaNombre: row.TransporteEspecialidadTecnicaNombre,
+    TransporteMediosJson: row.TransporteMediosJson, TransporteCostoDiario: row.TransporteCostoDiario
   };
   const encargados = encargadosResult.recordset.map(mapEncargado);
   return { institucion, estudiante, matricula, encargados, html: buildBoletaHtml({ institucion, estudiante, matricula, encargados }) };
@@ -730,12 +757,6 @@ function buildBoletaHtml(params: {
       <p>Autorizo a la institución educativa a utilizar el siguiente número telefónico para el envío de comunicados oficiales mediante WhatsApp:</p>
       <table class="student-data"><tr><td><strong>Número telefónico autorizado</strong><br/>${escapeHtml(telefonoAutorizado)}</td><td><strong>Teléfono del encargado principal</strong><br/>${escapeHtml(encargadoPrincipal?.telefono || "")}</td></tr><tr><td><strong>Nombre de la persona estudiante</strong><br/>${escapeHtml(nombreEstudiante)}</td><td><strong>Sección / nivel</strong><br/>${escapeHtml(matricula?.SeccionTexto || matricula?.GrupoNombre || "")}</td></tr></table>
       ${estudianteMayorEdad ? `<p><strong>Consentimiento de persona mayor de edad:</strong> los mensajes se envían únicamente a los destinatarios que marcaron su aceptación: la persona estudiante, el encargado principal o ambos.</p>` : ""}
-      <p>En la siguiente página se detallan las condiciones de esta autorización y los datos del encargado principal.</p>
-    </section>
-    <section class="page authorization-page">
-      ${authorizationLogo}
-      <h1>AUTORIZACIÓN PARA EL ENVÍO DE COMUNICADOS INSTITUCIONALES POR WHATSAPP</h1>
-      <div class="school-name">${escapeHtml(nombreInstitucionCabecera)}</div>
       <p>Declaro que he sido informado(a) y acepto las siguientes condiciones:</p>
       <ol class="terms">
         <li>El uso de WhatsApp será exclusivamente para fines informativos, educativos y administrativos relacionados con la institución educativa.</li>
@@ -780,8 +801,19 @@ function buildBoletaHtml(params: {
   const especialidadTransporte = String(matricula?.Especialidad || matricula?.GrupoEspecialidad || "").trim();
   const encargadoSolicitud = encargados.find((item) => item.principal) || encargados[0] || null;
   const gradoSolicitud = matricula?.NivelAcademico || matricula?.GrupoNivel || matricula?.GrupoNivelAcademico || "";
+  const fechaRegistroMatricula = formatDateSlash(matricula?.FechaMatricula);
+  const mediosTransporteSolicitud = (() => {
+    try {
+      const parsed = JSON.parse(String(matricula?.TransporteMediosJson || "[]"));
+      return new Set(Array.isArray(parsed) ? parsed.map((item: any) => String(item)) : []);
+    } catch { return new Set<string>(); }
+  })();
+  const costoTransporteDiario = Number(matricula?.TransporteCostoDiario);
+  const costoTransporteFormato = Number.isFinite(costoTransporteDiario)
+    ? new Intl.NumberFormat("es-CR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(costoTransporteDiario)
+    : "";
   const formularioTransporteContenido = [
-    formularioTransporteField(formatDateSlash(getCostaRicaIsoDate()), [32, 689, 124, 705]),
+    formularioTransporteField(fechaRegistroMatricula, [32, 689, 124, 705]),
     formularioTransporteField(estudiante?.PrimerApellido, [42, 635, 177.2, 651]),
     formularioTransporteField(estudiante?.SegundoApellido, [184.2, 635, 319.4, 651]),
     formularioTransporteField(estudiante?.Nombre, [326.4, 635, 495.4, 651]),
@@ -796,9 +828,31 @@ function buildBoletaHtml(params: {
     formularioTransporteField(encargadoSolicitud?.nombres, [293.9796, 560, 459.5306, 576]),
     formularioTransporteField(encargadoSolicitud?.telefono, [466.5306, 560, 570, 576]),
     formularioTransporteField(encargadoSolicitud?.identificacion, [42, 536, 153.54, 552]),
+    formularioTransporteField(matricula?.TransporteNacionalidadEncargado, [170.68, 536, 272.08, 552]),
     formularioTransporteField(encargadoSolicitud?.correo, [408.8, 536, 563, 552]),
-    formularioTransporteCheck(!!especialidadTransporte, [232, 370, 242, 380]),
-    formularioTransporteField(especialidadTransporte, [332, 367, 570, 383])
+    formularioTransporteCheck(matricula?.TransporteGeneroEncargado === "Masculino", [262, 539, 272, 549]),
+    formularioTransporteCheck(matricula?.TransporteGeneroEncargado === "Femenino", [330, 539, 340, 549]),
+    formularioTransporteField(matricula?.TransporteProvincia, [42, 486, 168, 502]),
+    formularioTransporteField(matricula?.TransporteCanton, [175, 486, 302, 502]),
+    formularioTransporteField(matricula?.TransporteDistrito, [309, 486, 435, 502]),
+    formularioTransporteField(matricula?.TransportePoblado, [442, 486, 568, 502]),
+    formularioTransporteField(matricula?.TransporteDistanciaKm, [42, 437, 104, 453]),
+    formularioTransporteCheck(matricula?.TransportePublicoAdecuado === true, [236, 418, 246, 428]),
+    formularioTransporteCheck(matricula?.TransportePublicoAdecuado === false, [274, 418, 284, 428]),
+    formularioTransporteCheck(matricula?.TransporteCentroMasCercano === true, [480, 418, 490, 428]),
+    formularioTransporteCheck(matricula?.TransporteCentroMasCercano === false, [518, 418, 528, 428]),
+    formularioTransporteCheck(matricula?.TransporteEspecialidadTecnica === true, [231, 372, 241, 382]),
+    formularioTransporteCheck(matricula?.TransporteEspecialidadTecnica === false, [275, 372, 285, 382]),
+    formularioTransporteField(matricula?.TransporteEspecialidadTecnica === true ? matricula?.TransporteEspecialidadTecnicaNombre || especialidadTransporte : "", [331, 369, 567, 384]),
+    formularioTransporteCheck(mediosTransporteSolicitud.has("AUTOBUS_CONTRATADO"), [42, 302, 52, 312]),
+    formularioTransporteCheck(mediosTransporteSolicitud.has("AUTOBUS_PUBLICO"), [305, 302, 315, 312]),
+    formularioTransporteCheck(mediosTransporteSolicitud.has("TAXI_FORMAL"), [42, 288, 52, 298]),
+    formularioTransporteCheck(mediosTransporteSolicitud.has("CABOTAJE_MAYOR"), [305, 288, 315, 298]),
+    formularioTransporteCheck(mediosTransporteSolicitud.has("CABOTAJE_MENOR"), [42, 273, 52, 283]),
+    formularioTransporteCheck(mediosTransporteSolicitud.has("VEHICULO_4X4"), [305, 273, 315, 283]),
+    formularioTransporteField(costoTransporteFormato, [464, 314, 568, 330]),
+    formularioTransporteField(fechaRegistroMatricula, [94, 162, 176, 176]),
+    formularioTransporteField(matricula?.UsuarioMatriculaNombre, [184, 162, 334, 176]),
   ].join("");
   const becaTransporteHtml = estudiante?.BecaTransporte ? `
     <section class="page transport-scholarship-page" aria-label="Formulario de solicitud de transporte estudiantil">
@@ -1041,6 +1095,9 @@ function buildBoletaHtml(params: {
     .authorization-page .terms li { margin:0 0 8px; font-size:10.5px; }
     .authorization-page .signature-area { margin-top:30px; font-size:11.5px; }
     .authorization-page .signature-line { width:55%; border-bottom:1px solid #333; height:34px; margin:20px 0 4px; }
+    .matricula-user-registration { margin-top:2px; font-size:7px; line-height:1.05; }
+    .matricula-user-signature { width:62%; height:5px; border-bottom:1px solid #444; margin:2px 0 0 auto; }
+    .matricula-user-signature-label { display:block; text-align:right; font-size:6px; line-height:1; }
     .transport-scholarship-page h1 { margin:170px 80px 0; font-size:20px; }
     .transport-scholarship-page {
       position: relative;
@@ -1111,6 +1168,20 @@ function buildBoletaHtml(params: {
         width:auto; min-height:0; height:10.4in; margin:0; padding:0.35in 0.5in;
         border:0; box-shadow:none; break-before:page; page-break-before:always;
       }
+      body > .authorization-page:first-child { break-before:auto; page-break-before:auto; }
+      .authorization-page { overflow:hidden; font-size:9.5px; line-height:1.15; }
+      .authorization-page h1 { font-size:13px; line-height:1.1; margin:2px 54px 4px 0; }
+      .authorization-page .institution-logo { width:46px; height:46px; margin:0 0 4px 8px; }
+      .authorization-page .school-name { font-size:10px; margin:0 54px 6px 0; }
+      .authorization-page p { margin:4px 0; font-size:9px; line-height:1.12; }
+      .authorization-page .identity-checks { gap:4px 18px; margin:4px 0; font-size:9px; }
+      .authorization-page .student-data { margin:6px 0; font-size:9px; }
+      .authorization-page .student-data td { padding:4px 5px; }
+      .authorization-page .terms { padding-left:18px; margin:4px 0 6px; }
+      .authorization-page .terms li { margin:0 0 3px; font-size:8.5px; line-height:1.1; }
+      .authorization-page .signature-area { margin-top:4px; font-size:9px; line-height:1.1; }
+      .authorization-page .signature-area p { margin:2px 0; }
+      .authorization-page .signature-line { width:42%; height:14px; margin:6px 0 2px; }
       .transport-scholarship-page h1 { margin-top:1.7in; }
       .transport-scholarship-page {
         width:7.94in; height:10.27in; min-height:0; margin:0; padding:0;
@@ -1283,7 +1354,12 @@ function buildBoletaHtml(params: {
 
         <div>
           <div class="label" style="margin-bottom:4px;">FECHA DE MATRÍCULA:</div>
-          <div class="observaciones-box">${escapeHtml(formatDate(matricula?.FechaMatricula))}</div>
+          <div class="observaciones-box">
+            <div>${escapeHtml(formatDate(matricula?.FechaMatricula))}</div>
+            <div class="matricula-user-registration"><strong>Registró:</strong> ${escapeHtml(matricula?.UsuarioMatriculaNombre || "No registrado")}</div>
+            <div class="matricula-user-signature"></div>
+            <small class="matricula-user-signature-label">Firma de quien realizó la matrícula</small>
+          </div>
         </div>
       </div>
     </div>
@@ -1342,6 +1418,23 @@ router.get("/matricula/:matriculaId", async (req, res) => {
           md.JustificacionExcepcion,
           md.CorreoEnvioBoleta,
           md.Observaciones AS ObservacionesDetalle,
+          md.SolicitaBecaTransporte,
+          st.NacionalidadEncargado AS TransporteNacionalidadEncargado,
+          st.GeneroEncargado AS TransporteGeneroEncargado,
+          st.ProvinciaCodigo AS TransporteProvinciaCodigo,
+          st.Provincia AS TransporteProvincia,
+          st.CantonCodigo AS TransporteCantonCodigo,
+          st.Canton AS TransporteCanton,
+          st.DistritoCodigo AS TransporteDistritoCodigo,
+          st.Distrito AS TransporteDistrito,
+          st.Poblado AS TransportePoblado,
+          st.DistanciaKm AS TransporteDistanciaKm,
+          st.TransportePublicoAdecuado AS TransportePublicoAdecuado,
+          st.CentroEducativoMasCercano AS TransporteCentroMasCercano,
+          st.EspecialidadTecnica AS TransporteEspecialidadTecnica,
+          st.EspecialidadTecnicaNombre AS TransporteEspecialidadTecnicaNombre,
+          st.MediosTransporteJson AS TransporteMediosJson,
+          st.CostoDiario AS TransporteCostoDiario,
           e.TipoIdentificacion,
           e.Identificacion,
           e.Nombre,
@@ -1349,7 +1442,7 @@ router.get("/matricula/:matriculaId", async (req, res) => {
           e.SegundoApellido,
           e.FechaNacimiento,
           e.AceptaWhatsAppEstudiante,
-          e.BecaTransporte,
+          COALESCE(md.SolicitaBecaTransporte, e.BecaTransporte, 0) AS BecaTransporte,
           e.Sexo,
           e.Correo,
           e.Telefono,
@@ -1369,22 +1462,27 @@ router.get("/matricula/:matriculaId", async (req, res) => {
           i.NombreOficialBoleta,
           i.RegionalEducativa,
           i.CircuitoEducativo,
-          g.Nombre AS GrupoNombre,
+          COALESCE(NULLIF(g.Nombre, N''), NULLIF(md.SeccionTexto, N''), N'Grupo pendiente de asignar') AS GrupoNombre,
           g.Nivel AS GrupoNivel,
-          g.NivelAcademico AS GrupoNivelAcademico,
-          g.Especialidad AS GrupoEspecialidad,
-          a.Nombre AS AnioNombre
+          COALESCE(g.NivelAcademico, md.NivelAcademico) AS GrupoNivelAcademico,
+          COALESCE(g.Especialidad, md.Especialidad) AS GrupoEspecialidad,
+          a.Nombre AS AnioNombre,
+          NULLIF(LTRIM(RTRIM(CONCAT(ISNULL(u.Nombre, N''), N' ', ISNULL(u.PrimerApellido, N''), N' ', ISNULL(u.SegundoApellido, N'')))), N'') AS UsuarioMatriculaNombre
         FROM dbo.Matricula m
         INNER JOIN dbo.Estudiante e
           ON e.EstudianteId = m.EstudianteId
         INNER JOIN dbo.Institucion i
           ON i.InstitucionId = e.InstitucionId
-        INNER JOIN dbo.Grupo g
+        LEFT JOIN dbo.Grupo g
           ON g.GrupoId = m.GrupoId
+        LEFT JOIN dbo.Usuario u
+          ON u.UsuarioId = m.UsuarioRegistroId
         INNER JOIN dbo.AnioLectivo a
           ON a.AnioLectivoId = m.AnioLectivoId
         LEFT JOIN dbo.MatriculaDetalle md
           ON md.MatriculaId = m.MatriculaId
+        LEFT JOIN dbo.MatriculaSolicitudTransporte st
+          ON st.MatriculaId = m.MatriculaId
         WHERE m.MatriculaId = @matriculaId
           AND e.InstitucionId = @institucionId
       `);
@@ -1480,7 +1578,24 @@ router.get("/matricula/:matriculaId", async (req, res) => {
       GrupoNivel: row.GrupoNivel,
       GrupoNivelAcademico: row.GrupoNivelAcademico,
       GrupoEspecialidad: row.GrupoEspecialidad,
-      AnioNombre: row.AnioNombre
+      AnioNombre: row.AnioNombre,
+      UsuarioMatriculaNombre: row.UsuarioMatriculaNombre,
+      TransporteNacionalidadEncargado: row.TransporteNacionalidadEncargado,
+      TransporteGeneroEncargado: row.TransporteGeneroEncargado,
+      TransporteProvinciaCodigo: row.TransporteProvinciaCodigo,
+      TransporteProvincia: row.TransporteProvincia,
+      TransporteCantonCodigo: row.TransporteCantonCodigo,
+      TransporteCanton: row.TransporteCanton,
+      TransporteDistritoCodigo: row.TransporteDistritoCodigo,
+      TransporteDistrito: row.TransporteDistrito,
+      TransportePoblado: row.TransportePoblado,
+      TransporteDistanciaKm: row.TransporteDistanciaKm,
+      TransportePublicoAdecuado: row.TransportePublicoAdecuado,
+      TransporteCentroMasCercano: row.TransporteCentroMasCercano,
+      TransporteEspecialidadTecnica: row.TransporteEspecialidadTecnica,
+      TransporteEspecialidadTecnicaNombre: row.TransporteEspecialidadTecnicaNombre,
+      TransporteMediosJson: row.TransporteMediosJson,
+      TransporteCostoDiario: row.TransporteCostoDiario
     };
 
     const encargados = encargadosResult.recordset.map(mapEncargado);

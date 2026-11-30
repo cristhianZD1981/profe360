@@ -4,6 +4,7 @@ import { useAuth } from "../context/auth";
 
 type User = {
   UsuarioId: number;
+  UsuarioInstitucionId?: number | null;
   InstitucionId: number | null;
   InstitucionNombre?: string | null;
   InstitucionNombreComercial?: string | null;
@@ -18,6 +19,8 @@ type User = {
   Sexo?: string | null;
   Roles: string;
   Activo: boolean;
+  CuentaActiva?: boolean;
+  EsSuperAdmin?: boolean;
 };
 
 type Role = {
@@ -50,11 +53,11 @@ const initialForm = {
   telefono: "",
   cargo: "",
   sexo: "",
-  roleNames: ["PROFESOR"]
+  roleNames: ["PROFESOR"],
+  esSuperAdmin: false
 };
 
 const ROLES_PERMITIDOS_SUPER_ADMIN = [
-  "SUPER_ADMIN",
   "ADMIN_INSTITUCIONAL",
   "PROFESOR",
   "PROFESOR_GUIA",
@@ -97,6 +100,12 @@ export default function UsuariosPage() {
   const [page, setPage] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
   const [isFormExpanded, setIsFormExpanded] = useState(false);
+  const [isLinkFormExpanded, setIsLinkFormExpanded] = useState(false);
+  const [linkEmail, setLinkEmail] = useState("");
+  const [linkRoleNames, setLinkRoleNames] = useState<string[]>(["PROFESOR"]);
+  const [linkCargo, setLinkCargo] = useState("");
+  const [linkInstitutionId, setLinkInstitutionId] = useState("");
+  const [linkingAccount, setLinkingAccount] = useState(false);
 
   const [archivoImportacion, setArchivoImportacion] = useState<File | null>(null);
   const [importandoExcel, setImportandoExcel] = useState(false);
@@ -141,6 +150,11 @@ export default function UsuariosPage() {
 
     return [];
   }, [roles, isSuperAdmin, isAdminInstitucional, isAdministrativo]);
+
+  const rolesDisponiblesParaVincular = useMemo(
+    () => rolesDisponibles.filter((role) => role.Nombre !== "SUPER_ADMIN"),
+    [rolesDisponibles]
+  );
 
   async function load(query = "", nextPage = page) {
     const cleanQuery = String(query || "").trim();
@@ -215,15 +229,18 @@ export default function UsuariosPage() {
       setForm((prev) => ({
         ...prev,
         institucionId: isSuperAdmin ? prev.institucionId : userInstitucionId,
-        roleNames: [
+        roleNames: (prev.roleNames || []).filter((role) =>
           isSuperAdmin
-            ? prev.roleNames[0] || "PROFESOR"
-            : (
-                ROLES_PERMITIDOS_GESTION_INSTITUCIONAL.includes(prev.roleNames[0])
-                  ? prev.roleNames[0]
-                  : "PROFESOR"
-              )
-        ]
+            ? ROLES_PERMITIDOS_SUPER_ADMIN.includes(role)
+            : ROLES_PERMITIDOS_GESTION_INSTITUCIONAL.includes(role)
+        ).length
+          ? (prev.roleNames || []).filter((role) =>
+              isSuperAdmin
+                ? ROLES_PERMITIDOS_SUPER_ADMIN.includes(role)
+                : ROLES_PERMITIDOS_GESTION_INSTITUCIONAL.includes(role)
+            )
+          : ["PROFESOR"],
+        esSuperAdmin: isSuperAdmin ? prev.esSuperAdmin : false
       }));
     }
   }, [editingId, isSuperAdmin, userInstitucionId]);
@@ -232,12 +249,14 @@ export default function UsuariosPage() {
     setForm({
       ...initialForm,
       institucionId: isSuperAdmin ? "" : userInstitucionId,
-      roleNames: ["PROFESOR"]
+      roleNames: ["PROFESOR"],
+      esSuperAdmin: false
     });
     setEditingId(null);
   }
 
   function openCreateForm() {
+    setIsLinkFormExpanded(false);
     resetForm();
     setMessage("");
     setErrorMessage("");
@@ -245,11 +264,56 @@ export default function UsuariosPage() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function openLinkForm() {
+    setIsFormExpanded(false);
+    setEditingId(null);
+    setLinkEmail("");
+    setLinkRoleNames([rolesDisponiblesParaVincular[0]?.Nombre || "PROFESOR"]);
+    setLinkCargo("");
+    setLinkInstitutionId(userInstitucionId);
+    setMessage("");
+    setErrorMessage("");
+    setIsLinkFormExpanded(true);
+  }
+
+  async function handleLinkExistingAccount(event: FormEvent) {
+    event.preventDefault();
+    if (!canManageUsers) return;
+    const targetInstitutionId = isSuperAdmin ? linkInstitutionId : userInstitucionId;
+    if (!linkEmail.trim() || !targetInstitutionId || !linkRoleNames.length) {
+      setErrorMessage("Indicá el correo, centro educativo y al menos un rol para vincular la cuenta");
+      return;
+    }
+
+    setLinkingAccount(true);
+    setMessage("");
+    setErrorMessage("");
+    try {
+      await api.post("/usuarios/vincular", {
+        correo: linkEmail.trim(),
+        roleNames: linkRoleNames,
+        cargo: linkCargo.trim() || null,
+        institucionId: Number(targetInstitutionId)
+      });
+      setMessage("Cuenta vinculada correctamente. La persona podrá elegir este centro al iniciar sesión.");
+      setIsLinkFormExpanded(false);
+      await load(search, 1);
+    } catch (error: any) {
+      setErrorMessage(error?.response?.data?.message || "No se pudo vincular la cuenta existente");
+    } finally {
+      setLinkingAccount(false);
+    }
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
 
     if (!canManageUsers) {
       setErrorMessage("No tenés permisos para gestionar usuarios");
+      return;
+    }
+    if (!form.roleNames.length && !(isSuperAdmin && form.esSuperAdmin)) {
+      setErrorMessage("Seleccioná al menos un rol para este centro o el acceso global de super administrador");
       return;
     }
 
@@ -268,7 +332,8 @@ export default function UsuariosPage() {
         telefono: form.telefono || null,
         cargo: form.cargo || null,
         sexo: form.sexo || null,
-        roleNames: form.roleNames
+        roleNames: form.roleNames,
+        esSuperAdmin: isSuperAdmin ? form.esSuperAdmin : undefined
       };
 
       if (isSuperAdmin) {
@@ -311,17 +376,13 @@ export default function UsuariosPage() {
     setErrorMessage("");
     setEditingId(item.UsuarioId);
 
-    const firstRole = item.Roles
-      ? item.Roles.split(",").map((x) => x.trim()).filter(Boolean)[0] || "PROFESOR"
-      : "PROFESOR";
-
-    const roleSeguro = isSuperAdmin
-      ? firstRole
-      : (
-          ROLES_PERMITIDOS_GESTION_INSTITUCIONAL.includes(firstRole)
-            ? firstRole
-            : "PROFESOR"
-        );
+    const rolesPermitidos = isSuperAdmin
+      ? ROLES_PERMITIDOS_SUPER_ADMIN
+      : ROLES_PERMITIDOS_GESTION_INSTITUCIONAL;
+    const rolesUsuario = String(item.Roles || "")
+      .split(",")
+      .map((role) => role.trim())
+      .filter((role) => rolesPermitidos.includes(role));
 
     setForm({
       institucionId: item.InstitucionId ? String(item.InstitucionId) : "",
@@ -334,7 +395,8 @@ export default function UsuariosPage() {
       telefono: item.Telefono || "",
       cargo: item.Cargo || "",
       sexo: item.Sexo || "",
-      roleNames: [roleSeguro]
+      roleNames: rolesUsuario.length ? rolesUsuario : (item.EsSuperAdmin ? [] : ["PROFESOR"]),
+      esSuperAdmin: isSuperAdmin && !!item.EsSuperAdmin
     });
     setIsFormExpanded(true);
 
@@ -348,23 +410,23 @@ export default function UsuariosPage() {
     setIsFormExpanded(false);
   }
 
-  async function handleInactivate(id: number) {
+  async function handleInactivate(item: User) {
     if (!canManageUsers) {
       setErrorMessage("No tenés permisos para inactivar usuarios");
       return;
     }
 
-    const confirmado = window.confirm("¿Deseás inactivar este usuario?");
+    const confirmado = window.confirm("¿Deseás inactivar el acceso de esta cuenta en este centro?");
     if (!confirmado) return;
 
     setMessage("");
     setErrorMessage("");
 
     try {
-      await api.patch(`/usuarios/${id}/inactivar`);
+      await api.patch(`/usuarios/${item.UsuarioId}/inactivar`, { institucionId: item.InstitucionId });
       setMessage("Usuario inactivado correctamente");
 
-      if (editingId === id) {
+      if (editingId === item.UsuarioId) {
         resetForm();
         setIsFormExpanded(false);
       }
@@ -380,14 +442,14 @@ export default function UsuariosPage() {
     }
   }
 
-  async function handleDeletePermanent(id: number) {
+  async function handleDeletePermanent(item: User) {
     if (!canManageUsers) {
       setErrorMessage("No tenés permisos para eliminar usuarios");
       return;
     }
 
     const confirmado = window.confirm(
-      "¿Deseás eliminar este usuario definitivamente?\n\nEsta acción no se puede deshacer"
+      "¿Deseás desvincular esta cuenta de este centro? La cuenta y sus accesos a otros centros se conservarán."
     );
     if (!confirmado) return;
 
@@ -395,10 +457,10 @@ export default function UsuariosPage() {
     setErrorMessage("");
 
     try {
-      await api.delete(`/usuarios/${id}/eliminar`);
-      setMessage("Usuario eliminado correctamente");
+      await api.delete(`/usuarios/${item.UsuarioId}/eliminar`, { data: { institucionId: item.InstitucionId } });
+      setMessage("Cuenta desvinculada de este centro");
 
-      if (editingId === id) {
+      if (editingId === item.UsuarioId) {
         resetForm();
         setIsFormExpanded(false);
       }
@@ -414,7 +476,7 @@ export default function UsuariosPage() {
     }
   }
 
-  async function handleReactivate(id: number) {
+  async function handleReactivate(item: User) {
     if (!canManageUsers) {
       setErrorMessage("No tenés permisos para reactivar usuarios");
       return;
@@ -424,7 +486,7 @@ export default function UsuariosPage() {
     setErrorMessage("");
 
     try {
-      await api.patch(`/usuarios/${id}/reactivar`);
+      await api.patch(`/usuarios/${item.UsuarioId}/reactivar`, { institucionId: item.InstitucionId });
       setMessage("Usuario reactivado correctamente");
       await load(search);
     } catch (error: any) {
@@ -452,7 +514,7 @@ export default function UsuariosPage() {
     setErrorMessage("");
 
     try {
-      const response = await api.post(`/usuarios/${item.UsuarioId}/restablecer-clave`);
+      const response = await api.post(`/usuarios/${item.UsuarioId}/restablecer-clave`, { institucionId: item.InstitucionId });
       setMessage(
         response.data?.message ||
           `La clave fue restablecida y se notificó a ${item.Correo}`
@@ -564,20 +626,77 @@ export default function UsuariosPage() {
                   ? editingId
                     ? "Editar usuario"
                     : "Crear usuario"
+                  : isLinkFormExpanded
+                    ? "Vincular usuario existente"
                   : "Usuarios"}
               </h3>
             </div>
 
-            {canManageUsers && !isFormExpanded && (
-              <button
-                type="button"
-                className="primary-btn"
-                onClick={openCreateForm}
-              >
-                Agregar usuario
-              </button>
+            {canManageUsers && !isFormExpanded && !isLinkFormExpanded && (
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <button type="button" className="primary-btn" onClick={openCreateForm}>
+                  Agregar usuario
+                </button>
+                <button type="button" className="ghost-btn" onClick={openLinkForm}>
+                  Vincular cuenta existente
+                </button>
+              </div>
             )}
           </div>
+
+          {isLinkFormExpanded && canManageUsers ? (
+            <form className="form" onSubmit={handleLinkExistingAccount}>
+              {isSuperAdmin ? (
+                <label>
+                  Centro educativo
+                  <select value={linkInstitutionId} onChange={(event) => setLinkInstitutionId(event.target.value)} required>
+                    <option value="">Seleccione</option>
+                    {instituciones.map((institution) => (
+                      <option key={institution.InstitucionId} value={institution.InstitucionId}>
+                        {institution.NombreComercial || institution.Nombre}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <label>
+                Correo de la cuenta existente
+                <input type="email" value={linkEmail} onChange={(event) => setLinkEmail(event.target.value)} required />
+              </label>
+              <fieldset style={{ border: "1px solid #cbd5e1", borderRadius: "10px", padding: "10px 12px" }}>
+                <legend>Roles en este centro</legend>
+                <div style={{ display: "flex", gap: "14px", flexWrap: "wrap" }}>
+                  {rolesDisponiblesParaVincular.map((role) => (
+                    <label key={role.RolId} style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                      <input
+                        type="checkbox"
+                        checked={linkRoleNames.includes(role.Nombre)}
+                        onChange={(event) => setLinkRoleNames((current) => event.target.checked
+                          ? [...new Set([...current, role.Nombre])]
+                          : current.filter((name) => name !== role.Nombre))}
+                      />
+                      {role.Nombre}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <label>
+                Cargo en este centro
+                <input value={linkCargo} onChange={(event) => setLinkCargo(event.target.value)} placeholder="Ejemplo: Docente guía, Director" />
+              </label>
+              <div style={{ color: "#64748b", fontSize: "13px" }}>
+                Se conserva la cuenta y contraseña actuales. El rol elegido aplica únicamente a este centro.
+              </div>
+              <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+                <button className="primary-btn" disabled={linkingAccount}>
+                  {linkingAccount ? "Vinculando..." : "Vincular cuenta"}
+                </button>
+                <button type="button" className="ghost-btn" onClick={() => setIsLinkFormExpanded(false)}>
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          ) : null}
 
           {message && (
             <div
@@ -727,21 +846,37 @@ export default function UsuariosPage() {
                   </select>
                 </label>
 
-                <label>
-                  Rol
-                  <select
-                    value={form.roleNames[0]}
-                    onChange={(e) =>
-                      setForm({ ...form, roleNames: [e.target.value] })
-                    }
-                  >
-                    {rolesDisponibles.map((role) => (
-                      <option key={role.RolId} value={role.Nombre}>
+                <fieldset style={{ border: "1px solid #cbd5e1", borderRadius: "10px", padding: "10px 12px" }}>
+                  <legend>Roles en este centro</legend>
+                  <div style={{ display: "flex", gap: "14px", flexWrap: "wrap" }}>
+                    {rolesDisponibles.filter((role) => role.Nombre !== "SUPER_ADMIN").map((role) => (
+                      <label key={role.RolId} style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                        <input
+                          type="checkbox"
+                          checked={form.roleNames.includes(role.Nombre)}
+                          onChange={(event) => setForm((current) => ({
+                            ...current,
+                            roleNames: event.target.checked
+                              ? [...new Set([...current.roleNames, role.Nombre])]
+                              : current.roleNames.filter((name) => name !== role.Nombre)
+                          }))}
+                        />
                         {role.Nombre}
-                      </option>
+                      </label>
                     ))}
-                  </select>
-                </label>
+                  </div>
+                </fieldset>
+
+                {isSuperAdmin ? (
+                  <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <input
+                      type="checkbox"
+                      checked={form.esSuperAdmin}
+                      onChange={(event) => setForm((current) => ({ ...current, esSuperAdmin: event.target.checked }))}
+                    />
+                    Acceso global de Super Administrador
+                  </label>
+                ) : null}
 
                 <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
                   <button className="primary-btn" disabled={loading}>
@@ -955,7 +1090,7 @@ export default function UsuariosPage() {
                   (item.InstitucionId ? `ID ${item.InstitucionId}` : "Global");
 
                 return (
-                  <tr key={item.UsuarioId}>
+                  <tr key={`${item.UsuarioId}-${item.UsuarioInstitucionId || item.InstitucionId || "global"}`}>
                     <td>{item.UsuarioId}</td>
                     <td>{item.Correo}</td>
                     <td>{item.NumeroCedula || ""}</td>
@@ -968,8 +1103,11 @@ export default function UsuariosPage() {
                     <td>{item.Cargo || ""}</td>
                     <td>{item.Sexo === "FEMENINO" ? "Femenino" : item.Sexo === "MASCULINO" ? "Masculino" : ""}</td>
                     <td>{institucionNombre}</td>
-                    <td>{item.Roles || "Sin rol"}</td>
-                    <td>{item.Activo ? "Activo" : "Inactivo"}</td>
+                    <td>{[
+                      item.Roles || "",
+                      item.EsSuperAdmin ? "SUPER_ADMIN (global)" : ""
+                    ].filter(Boolean).join(", ") || "Sin rol"}</td>
+                    <td>{item.CuentaActiva === false ? "Cuenta desactivada" : item.Activo ? "Activo" : "Vínculo inactivo"}</td>
                     <td>
                       {canManageUsers ? (
                         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
@@ -1008,7 +1146,7 @@ export default function UsuariosPage() {
                           {item.Activo ? (
                             <button
                               type="button"
-                              onClick={() => handleInactivate(item.UsuarioId)}
+                              onClick={() => handleInactivate(item)}
                               style={{
                                 border: "1px solid #fde68a",
                                 background: "#fffbeb",
@@ -1020,10 +1158,10 @@ export default function UsuariosPage() {
                             >
                               Inactivar
                             </button>
-                          ) : (
+                          ) : item.CuentaActiva !== false || isSuperAdmin ? (
                             <button
                               type="button"
-                              onClick={() => handleReactivate(item.UsuarioId)}
+                              onClick={() => handleReactivate(item)}
                               style={{
                                 border: "1px solid #bbf7d0",
                                 background: "#ecfdf3",
@@ -1035,11 +1173,13 @@ export default function UsuariosPage() {
                             >
                               Reactivar
                             </button>
+                          ) : (
+                            <span style={{ color: "#6b7280" }}>Requiere super administrador</span>
                           )}
 
                           <button
                             type="button"
-                            onClick={() => handleDeletePermanent(item.UsuarioId)}
+                            onClick={() => handleDeletePermanent(item)}
                             style={{
                               border: "1px solid #fecaca",
                               background: "#fef2f2",
@@ -1049,7 +1189,7 @@ export default function UsuariosPage() {
                               cursor: "pointer"
                             }}
                           >
-                            Eliminar
+                            Desvincular
                           </button>
                         </div>
                       ) : (

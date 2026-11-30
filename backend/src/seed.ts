@@ -9,6 +9,34 @@ async function ensureRole(pool: any, usuarioId: number, roleName: string) {
     WHERE r.Nombre = @roleName
       AND NOT EXISTS (SELECT 1 FROM dbo.UsuarioRol ur WHERE ur.UsuarioId = @usuarioId AND ur.RolId = r.RolId)
   `);
+
+  if (roleName === "SUPER_ADMIN") return;
+  await pool.request().input("usuarioId", sql.Int, usuarioId).input("roleName", sql.NVarChar, roleName).query(`
+    DECLARE @institucionId INT, @membershipId INT, @rolId INT;
+    SELECT @institucionId = InstitucionId FROM dbo.Usuario WHERE UsuarioId = @usuarioId;
+    SELECT @rolId = RolId FROM dbo.Rol WHERE Nombre = @roleName AND Activo = 1;
+    IF @institucionId IS NULL OR @rolId IS NULL RETURN;
+
+    SELECT @membershipId = UsuarioInstitucionId
+    FROM dbo.UsuarioInstitucion
+    WHERE UsuarioId = @usuarioId AND InstitucionId = @institucionId;
+    IF @membershipId IS NULL
+    BEGIN
+      INSERT INTO dbo.UsuarioInstitucion (UsuarioId, InstitucionId, Activo)
+      VALUES (@usuarioId, @institucionId, 1);
+      SET @membershipId = SCOPE_IDENTITY();
+    END;
+
+    IF NOT EXISTS (
+      SELECT 1 FROM dbo.UsuarioInstitucionRol
+      WHERE UsuarioInstitucionId = @membershipId AND RolId = @rolId
+    )
+      INSERT INTO dbo.UsuarioInstitucionRol (UsuarioInstitucionId, RolId, Activo)
+      VALUES (@membershipId, @rolId, 1);
+    ELSE
+      UPDATE dbo.UsuarioInstitucionRol SET Activo = 1
+      WHERE UsuarioInstitucionId = @membershipId AND RolId = @rolId;
+  `);
 }
 
 async function createUser(pool: any, data: any) {

@@ -12,6 +12,17 @@ type HighlightSlide = {
   accent: string;
 };
 
+type LoginContext = {
+  institucionId: number | null;
+  institucionNombre?: string | null;
+  institucionNombreComercial?: string | null;
+  rolActivo: string;
+};
+
+function loginContextKey(context: LoginContext) {
+  return `${context.institucionId == null ? "global" : context.institucionId}::${context.rolActivo}`;
+}
+
 const slides: HighlightSlide[] = [
   {
     id: "ensenanza",
@@ -302,6 +313,9 @@ export default function LoginPage() {
   const [mensaje, setMensaje] = useState("");
   const [loading, setLoading] = useState(false);
   const [slideIndex, setSlideIndex] = useState(0);
+  const [requiereSeleccionContexto, setRequiereSeleccionContexto] = useState(false);
+  const [contextosDisponibles, setContextosDisponibles] = useState<LoginContext[]>([]);
+  const [contextoSeleccionado, setContextoSeleccionado] = useState("");
 
   const [mostrarCambioClave, setMostrarCambioClave] = useState(false);
   const [claveActual, setClaveActual] = useState("");
@@ -340,7 +354,26 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      const result = await login(correo, password);
+      const selectedContext = contextosDisponibles.find((item) => loginContextKey(item) === contextoSeleccionado);
+      const result = await login(
+        correo,
+        password,
+        requiereSeleccionContexto && selectedContext ? selectedContext.institucionId : undefined,
+        requiereSeleccionContexto ? selectedContext?.rolActivo : undefined
+      );
+
+      if (result?.requiereSeleccionContexto) {
+        setContextosDisponibles(result.contextos || []);
+        setContextoSeleccionado("");
+        setRequiereSeleccionContexto(true);
+        setMostrarRecuperacion(false);
+        setMensaje("Seleccioná el centro educativo y el rol con los que querés ingresar");
+        return;
+      }
+
+      setRequiereSeleccionContexto(false);
+      setContextosDisponibles([]);
+      setContextoSeleccionado("");
 
       if (result?.requiereCambioClave) {
         setMostrarCambioClave(true);
@@ -507,6 +540,7 @@ export default function LoginPage() {
 
           <aside className="login-access-stack">
             <form onSubmit={handleSubmit} className="login-form-panel">
+              {!requiereSeleccionContexto ? <>
               <label className="login-field">
                 <span>Correo electr&oacute;nico</span>
                 <div className="login-field__control">
@@ -568,6 +602,41 @@ export default function LoginPage() {
                   {mostrarRecuperacion ? "Ocultar recuperaci\u00f3n" : "\u00bfOlvidaste tu contrase\u00f1a?"}
                 </button>
               </div>
+              </> : (
+                <div className="login-aux-card" style={{ margin: 0 }}>
+                  <div>
+                    <h3>Seleccioná cómo querés ingresar</h3>
+                    <p>Solo verás la información y las opciones permitidas para ese centro y rol.</p>
+                  </div>
+                  <label className="login-field">
+                    <span>Centro educativo y rol</span>
+                    <select
+                      value={contextoSeleccionado}
+                      onChange={(event) => setContextoSeleccionado(event.target.value)}
+                    >
+                      <option value="">Seleccioná un centro y rol</option>
+                      {contextosDisponibles.map((item) => (
+                        <option key={loginContextKey(item)} value={loginContextKey(item)}>
+                          {item.institucionNombreComercial || item.institucionNombre || (item.rolActivo === "SUPER_ADMIN" ? "Acceso global" : `Centro ${item.institucionId}`)} — {item.rolActivo}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="login-link-btn"
+                    onClick={() => {
+                      setRequiereSeleccionContexto(false);
+                      setContextosDisponibles([]);
+                      setContextoSeleccionado("");
+                      setMensaje("");
+                    setError("");
+                    }}
+                  >
+                    Volver al inicio de sesión
+                  </button>
+                </div>
+              )}
 
               {error ? <div className="alert login-alert">{error}</div> : null}
 
@@ -575,13 +644,13 @@ export default function LoginPage() {
                 <div className="alert login-alert login-alert--success">{mensaje}</div>
               ) : null}
 
-              <button className="login-submit-btn" disabled={loading}>
-                <span>{loading ? "Ingresando..." : "Ingresar"}</span>
+              <button className="login-submit-btn" disabled={loading || (requiereSeleccionContexto && !contextoSeleccionado)}>
+                <span>{loading ? "Ingresando..." : requiereSeleccionContexto ? "Continuar" : "Ingresar"}</span>
                 <strong>&rarr;</strong>
               </button>
             </form>
 
-            {mostrarRecuperacion ? (
+            {!requiereSeleccionContexto && mostrarRecuperacion ? (
               <div className="login-aux-card">
                 <div>
                   <h3>Recuperar clave</h3>

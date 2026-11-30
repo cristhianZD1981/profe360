@@ -8366,6 +8366,7 @@ router.get("/planeamientos/:id/exportar-word", async (req, res) => {
     const pool = await getPool();
     const result = await pool.request()
       .input("planeamientoId", sql.Int, planeamientoId)
+      .input("institucionId", sql.Int, Number(req.auth?.institucionId || 0))
       .query(`
         SELECT TOP 1
           p.PlaneamientoId,
@@ -8401,7 +8402,7 @@ router.get("/planeamientos/:id/exportar-word", async (req, res) => {
           u.Nombre AS DocenteNombre,
           u.PrimerApellido AS DocentePrimerApellido,
           u.SegundoApellido AS DocenteSegundoApellido,
-          u.Cargo AS DocenteCargo
+          ui.Cargo AS DocenteCargo
         FROM dbo.Planeamiento p
         INNER JOIN dbo.Institucion i ON i.InstitucionId = p.InstitucionId
         INNER JOIN dbo.AnioLectivo a ON a.AnioLectivoId = p.AnioLectivoId
@@ -8409,7 +8410,12 @@ router.get("/planeamientos/:id/exportar-word", async (req, res) => {
         INNER JOIN dbo.Grupo g ON g.GrupoId = p.GrupoId
         INNER JOIN dbo.Materia m ON m.MateriaId = p.MateriaId
         LEFT JOIN dbo.Usuario u ON u.UsuarioId = p.UsuarioId
+        LEFT JOIN dbo.UsuarioInstitucion ui
+          ON ui.UsuarioId = u.UsuarioId
+         AND ui.InstitucionId = p.InstitucionId
+         AND ui.Activo = 1
         WHERE p.PlaneamientoId = @planeamientoId
+          AND p.InstitucionId = @institucionId
       `);
 
     const row = result.recordset[0];

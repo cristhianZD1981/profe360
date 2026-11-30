@@ -89,12 +89,15 @@ router.get("/", async (req, res) => {
           u.SegundoApellido,
           STRING_AGG(r.Nombre, N', ') AS Roles
         FROM dbo.Usuario u
-        INNER JOIN dbo.UsuarioRol ur
-          ON ur.UsuarioId = u.UsuarioId
+        INNER JOIN dbo.UsuarioInstitucion ui
+          ON ui.UsuarioId = u.UsuarioId
+         AND ui.InstitucionId = @institucionId
+         AND ui.Activo = 1
+        INNER JOIN dbo.UsuarioInstitucionRol ur
+          ON ur.UsuarioInstitucionId = ui.UsuarioInstitucionId
          AND ur.Activo = 1
         INNER JOIN dbo.Rol r ON r.RolId = ur.RolId
-        WHERE u.InstitucionId = @institucionId
-          AND u.Activo = 1
+        WHERE u.Activo = 1
           AND r.Nombre IN (N'PROFESOR', N'PROFESOR_GUIA')
         GROUP BY u.UsuarioId, u.Correo, u.Nombre, u.PrimerApellido, u.SegundoApellido
         ORDER BY u.PrimerApellido, u.SegundoApellido, u.Nombre;
@@ -157,14 +160,20 @@ router.put("/:usuarioId/periodos/:periodoId", async (req, res) => {
           SELECT 1
           FROM dbo.Usuario u
           WHERE u.UsuarioId = @usuarioId
-            AND u.InstitucionId = @institucionId
             AND u.Activo = 1
             AND EXISTS (
+              SELECT 1 FROM dbo.UsuarioInstitucion ui
+              WHERE ui.UsuarioId = u.UsuarioId AND ui.InstitucionId = @institucionId AND ui.Activo = 1
+            )
+            AND EXISTS (
               SELECT 1
-              FROM dbo.UsuarioRol ur
+              FROM dbo.UsuarioInstitucion ui
+              INNER JOIN dbo.UsuarioInstitucionRol ur ON ur.UsuarioInstitucionId = ui.UsuarioInstitucionId
               INNER JOIN dbo.Rol r ON r.RolId = ur.RolId
-              WHERE ur.UsuarioId = u.UsuarioId
+              WHERE ui.UsuarioId = u.UsuarioId
                 AND ur.Activo = 1
+                AND ui.InstitucionId = @institucionId
+                AND ui.Activo = 1
                 AND r.Nombre IN (N'PROFESOR', N'PROFESOR_GUIA')
             )
         ) THEN 1 ELSE 0 END AS bit) AS ProfesorValido;

@@ -7,6 +7,7 @@ export type JwtPayload = {
   institucionId?: number | null;
   sedeId?: number | null;
   roles?: string[];
+  rolActivo?: string;
   nombre?: string;
   institucionNombre?: string | null;
   institucionNombreComercial?: string | null;

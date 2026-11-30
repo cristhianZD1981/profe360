@@ -228,15 +228,21 @@ async function buildHorarioProfesorData(
           u.PrimerApellido,
           u.SegundoApellido
         FROM dbo.Usuario u
-        WHERE u.InstitucionId = @institucionId
-          AND u.Activo = 1
+        WHERE u.Activo = 1
+          AND EXISTS (
+            SELECT 1 FROM dbo.UsuarioInstitucion ui
+            WHERE ui.UsuarioId = u.UsuarioId AND ui.InstitucionId = @institucionId AND ui.Activo = 1
+          )
           ${filtroProfesor}
           AND EXISTS (
             SELECT 1
-            FROM dbo.UsuarioRol ur
+            FROM dbo.UsuarioInstitucion ui
+            INNER JOIN dbo.UsuarioInstitucionRol ur ON ur.UsuarioInstitucionId = ui.UsuarioInstitucionId
             INNER JOIN dbo.Rol r ON r.RolId = ur.RolId
-            WHERE ur.UsuarioId = u.UsuarioId
+            WHERE ui.UsuarioId = u.UsuarioId
               AND ur.Activo = 1
+              AND ui.InstitucionId = @institucionId
+              AND ui.Activo = 1
               AND r.Nombre IN (N'PROFESOR', N'PROFESOR_GUIA')
           )
           AND EXISTS (
@@ -311,8 +317,11 @@ async function buildHorarioProfesorData(
          AND m.Activa = 1
         INNER JOIN dbo.Usuario u
           ON u.UsuarioId = hd.UsuarioId
-         AND u.InstitucionId = @institucionId
          AND u.Activo = 1
+         AND EXISTS (
+           SELECT 1 FROM dbo.UsuarioInstitucion ui
+           WHERE ui.UsuarioId = u.UsuarioId AND ui.InstitucionId = @institucionId AND ui.Activo = 1
+         )
         WHERE pe.Posicion = 1
         ORDER BY hd.UsuarioId, hg.DiaSemana, hg.BloqueHorarioId, g.Nombre, m.Nombre
       `))
@@ -510,8 +519,11 @@ async function buildHorarioSeccionData(
          AND hd.Activo = 1
         LEFT JOIN dbo.Usuario u
           ON u.UsuarioId = hd.UsuarioId
-         AND u.InstitucionId = @institucionId
          AND u.Activo = 1
+         AND EXISTS (
+           SELECT 1 FROM dbo.UsuarioInstitucion ui
+           WHERE ui.UsuarioId = u.UsuarioId AND ui.InstitucionId = @institucionId AND ui.Activo = 1
+         )
         WHERE pe.Posicion = 1
         ORDER BY gm.GrupoId, hg.DiaSemana, hg.BloqueHorarioId, m.Nombre, ProfesorNombre
       `))
@@ -2576,16 +2588,22 @@ router.get("/gestion-filtros", async (req, res) => {
           u.PrimerApellido,
           u.SegundoApellido
         FROM dbo.Usuario u
-        WHERE u.InstitucionId = @institucionId
-          AND u.Activo = 1
+        WHERE u.Activo = 1
+          AND EXISTS (
+            SELECT 1 FROM dbo.UsuarioInstitucion ui
+            WHERE ui.UsuarioId = u.UsuarioId AND ui.InstitucionId = @institucionId AND ui.Activo = 1
+          )
           ${filtroProfesor}
           AND EXISTS (
             SELECT 1
-            FROM dbo.UsuarioRol ur
+            FROM dbo.UsuarioInstitucion ui
+            INNER JOIN dbo.UsuarioInstitucionRol ur ON ur.UsuarioInstitucionId = ui.UsuarioInstitucionId
             INNER JOIN dbo.Rol r
               ON r.RolId = ur.RolId
-            WHERE ur.UsuarioId = u.UsuarioId
+            WHERE ui.UsuarioId = u.UsuarioId
               AND ur.Activo = 1
+              AND ui.InstitucionId = @institucionId
+              AND ui.Activo = 1
               AND r.Nombre IN (N'PROFESOR', N'PROFESOR_GUIA')
           )
         ORDER BY u.PrimerApellido, u.SegundoApellido, u.Nombre
@@ -4174,6 +4192,7 @@ router.post("/certificaciones/constancia-estudio/generar", async (req, res) => {
 
   const firmanteResult = await pool.request()
     .input("usuarioId", sql.Int, userId || null)
+    .input("institucionId", sql.Int, institucionId)
     .query(`
       SELECT TOP 1
         u.UsuarioId,
@@ -4182,10 +4201,13 @@ router.post("/certificaciones/constancia-estudio/generar", async (req, res) => {
         u.SegundoApellido,
         u.Sexo,
         u.Titulo,
-        NULLIF(LTRIM(RTRIM(ISNULL(u.Cargo, ''))), '') AS Cargo,
+        NULLIF(LTRIM(RTRIM(ISNULL(ui.Cargo, ''))), '') AS Cargo,
         r.Nombre AS RolNombre
       FROM dbo.Usuario u
-      LEFT JOIN dbo.UsuarioRol ur ON ur.UsuarioId = u.UsuarioId AND ISNULL(ur.Activo, 1) = 1
+      INNER JOIN dbo.UsuarioInstitucion ui
+        ON ui.UsuarioId = u.UsuarioId AND ui.InstitucionId = @institucionId AND ui.Activo = 1
+      LEFT JOIN dbo.UsuarioInstitucionRol ur
+        ON ur.UsuarioInstitucionId = ui.UsuarioInstitucionId AND ISNULL(ur.Activo, 1) = 1
       LEFT JOIN dbo.Rol r ON r.RolId = ur.RolId
       WHERE u.UsuarioId = @usuarioId
     `);

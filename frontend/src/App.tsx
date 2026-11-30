@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider } from "./context/auth";
+import { useAuth } from "./context/auth";
 import ProtectedRoute from "./components/ProtectedRoute";
 import LoginPage from "./pages/LoginPage";
 import ResetPasswordPage from "./pages/ResetPasswordPage";
@@ -18,6 +19,7 @@ const AcademicoPage = lazy(() => import("./pages/AcademicoPage"));
 const AsistenciaPage = lazy(() => import("./pages/AsistenciaPage"));
 const ReportesPage = lazy(() => import("./pages/ReportesPage"));
 const HorariosPage = lazy(() => import("./pages/HorariosPage"));
+const HorariosCuidoPage = lazy(() => import("./pages/HorariosCuidoPage"));
 const HorarioEstudiantePopupPage = lazy(() => import("./pages/HorarioEstudiantePopupPage"));
 const BoletaMatriculaPage = lazy(() => import("./pages/BoletaMatriculaPage"));
 const BoletaConductaPage = lazy(() => import("./pages/BoletaConductaPage"));
@@ -34,6 +36,8 @@ const SuperAdminCatalogosMatriculaPage = lazy(() => import("./pages/SuperAdminCa
 const SuperAdminWhatsAppPage = lazy(() => import("./pages/SuperAdminWhatsAppPage"));
 const HabilidadesPlaneamientoAcademicoPage = lazy(() => import("./pages/HabilidadesPlaneamientoAcademicoPage"));
 const GruposClasePage = lazy(() => import("./pages/GruposClasePage"));
+const PortalFamiliaPage = lazy(() => import("./pages/PortalFamiliaPage"));
+const PortalFamiliaConfiguracionPage = lazy(() => import("./pages/PortalFamiliaConfiguracionPage"));
 
 const ADMINISTRATIVO_ROLES = [
   "SUPER_ADMIN",
@@ -58,6 +62,22 @@ const REPORTE_CERTIFICACIONES_ROLES = [
   "PROFESOR_GUIA"
 ];
 
+function HomeRoute() {
+  const { user } = useAuth();
+  const roles = (user?.roles || []).map((role) => role.trim().toUpperCase());
+  return roles.includes("PADRE_FAMILIA")
+    ? <Navigate to="/portal-familia" replace />
+    : <DashboardPage />;
+}
+
+function RestrictParentPortal({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  const roles = (user?.roles || []).map((role) => role.trim().toUpperCase());
+  return roles.includes("PADRE_FAMILIA")
+    ? <Navigate to="/portal-familia" replace />
+    : <>{children}</>;
+}
+
 export default function App() {
   return (
     <AuthProvider>
@@ -79,7 +99,7 @@ export default function App() {
           path="/horario-estudiante/:id"
           element={
             <ProtectedRoute>
-              <HorarioEstudiantePopupPage />
+              <RestrictParentPortal><HorarioEstudiantePopupPage /></RestrictParentPortal>
             </ProtectedRoute>
           }
         />
@@ -88,7 +108,7 @@ export default function App() {
           path="/boletas/matricula/:matriculaId"
           element={
             <ProtectedRoute>
-              <BoletaMatriculaPage />
+              <RestrictParentPortal><BoletaMatriculaPage /></RestrictParentPortal>
             </ProtectedRoute>
           }
         />
@@ -96,7 +116,7 @@ export default function App() {
           path="/boletas/conducta/:boletaConductaId"
           element={
             <ProtectedRoute>
-              <BoletaConductaPage />
+              <RestrictParentPortal><BoletaConductaPage /></RestrictParentPortal>
             </ProtectedRoute>
           }
         />
@@ -109,7 +129,17 @@ export default function App() {
             </ProtectedRoute>
           }
         >
-          <Route index element={<DashboardPage />} />
+          <Route index element={<HomeRoute />} />
+          <Route path="portal-familia" element={
+            <ProtectedRoute allowedRoles={["PADRE_FAMILIA"]}>
+              <PortalFamiliaPage />
+            </ProtectedRoute>
+          } />
+          <Route path="portal-familia-configuracion" element={
+            <ProtectedRoute allowedRoles={ADMINISTRATIVO_ROLES}>
+              <SuperAdminInstitutionScope><PortalFamiliaConfiguracionPage /></SuperAdminInstitutionScope>
+            </ProtectedRoute>
+          } />
           <Route path="instituciones" element={<InstitucionesPage />} />
           <Route
             path="usuarios"
@@ -235,6 +265,11 @@ export default function App() {
             <Route path="configuracion-ia" element={<Navigate to="../promt-ia" replace />} />
           </Route>
           <Route path="horarios" element={<HorariosPage />} />
+          <Route path="horarios-cuidados" element={
+            <ProtectedRoute allowedRoles={["PROFESOR"]}>
+              <HorariosCuidoPage />
+            </ProtectedRoute>
+          } />
           <Route path="asistencia" element={<AsistenciaPage />} />
           <Route
             path="seguimiento-notas"

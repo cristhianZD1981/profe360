@@ -21,7 +21,7 @@ import { appendFile, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Document, Header, ImageRun, Packer, Paragraph, Table, TableRow, TableCell, TextRun, WidthType, AlignmentType, BorderStyle, HeadingLevel, TableLayoutType } from "docx";
+import { Document, Header, ImageRun, Packer, PageNumber, Paragraph, SectionType, Table, TableRow, TableCell, TextRun, WidthType, AlignmentType, BorderStyle, HeadingLevel, TableLayoutType } from "docx";
 import { sendEmail, sendEmailsBatch } from "../../services/email.service";
 import { sendWhatsAppNotification } from "../../services/whatsapp.service";
 import { getCostaRicaIsoDate } from "../../utils/date.utils";
@@ -548,6 +548,19 @@ function formatDateApoyoCR(value = new Date()) {
   return new Intl.DateTimeFormat("es-CR", { timeZone: "America/Costa_Rica", day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
 }
 
+function formatDateOnlyApoyoCR(value: any) {
+  if (!value) return "";
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const day = String(value.getUTCDate()).padStart(2, "0");
+    const month = String(value.getUTCMonth() + 1).padStart(2, "0");
+    return `${day}/${month}/${value.getUTCFullYear()}`;
+  }
+  const text = String(value).trim();
+  const isoDate = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoDate) return `${isoDate[3]}/${isoDate[2]}/${isoDate[1]}`;
+  return formatDateApoyoCR(value);
+}
+
 function edadAniosMeses(fechaNacimiento: any) {
   if (!fechaNacimiento) return "";
   const birth = new Date(fechaNacimiento);
@@ -661,7 +674,8 @@ function metodoFallback(descripcion: string, tipo = "") {
     estrategia: base,
     intensidad: intensity,
     evidencia,
-    observaciones
+    observaciones,
+    ajustes: `Mantener el apoyo “${base}” y ajustar su frecuencia o nivel de acompañamiento según los avances observados en el estudiante.`
   };
 }
 
@@ -675,13 +689,14 @@ async function generarTextosApoyoConIA(contexto: any, catalogos: any[]) {
   const prompt = `
 Generá datos breves y profesionales para un informe de apoyos educativos en Costa Rica.
 Devolvé SOLO JSON válido con esta forma:
-{"items":[{"id":123,"intensidad":"...","evidencia":"...","observaciones":"..."}]}
+{"items":[{"id":123,"intensidad":"...","evidencia":"...","observaciones":"...","ajustes":"..."}]}
 
 Reglas obligatorias:
 - En intensidad usá exclusivamente uno de estos valores: "Alta", "Moderada" o "Baja".
-- Redactá evidencia y observaciones concretas para cada estrategia; no usés textos genéricos.
+- Redactá evidencia, observaciones y ajustes concretos para cada estrategia; no usés textos genéricos.
 - No escribás "Registro de aplicación de la estrategia" ni "Se aplica considerando el nivel de funcionamiento".
 - La observación debe describir el efecto pedagógico esperado del apoyo, no repetir la condición del estudiante.
+- En ajustes, indicá cómo mantener y adaptar el apoyo a partir de sus efectos positivos, sin proponer retirar un apoyo que está funcionando.
 
 Contexto:
 Estudiante: ${contexto.estudianteNombre}
@@ -715,7 +730,8 @@ ${catalogos.map((item) => `- id ${item.AdecuacionCatalogoId}: [${item.Tipo}] ${i
         ...existing,
         intensidad: normalizarIntensidadApoyo(item.intensidad, existing.intensidad),
         evidencia: textoApoyoGeneradoEsValido(item.evidencia) ? normalizeText(item.evidencia) : existing.evidencia,
-        observaciones: textoApoyoGeneradoEsValido(item.observaciones) ? normalizeText(item.observaciones) : existing.observaciones
+        observaciones: textoApoyoGeneradoEsValido(item.observaciones) ? normalizeText(item.observaciones) : existing.observaciones,
+        ajustes: textoApoyoGeneradoEsValido(item.ajustes) ? normalizeText(item.ajustes) : existing.ajustes
       });
     }
   } catch (error) {
@@ -728,10 +744,13 @@ function docText(text: any, opts: { bold?: boolean; size?: number; color?: strin
   return new TextRun({ text: String(text || ""), bold: opts.bold, size: opts.size || 20, color: opts.color });
 }
 
-function docP(text: any, opts: { bold?: boolean; size?: number; heading?: any; align?: any; color?: string } = {}) {
+function docP(text: any, opts: { bold?: boolean; size?: number; heading?: any; align?: any; color?: string; keepNext?: boolean; keepLines?: boolean; pageBreakBefore?: boolean } = {}) {
   return new Paragraph({
     heading: opts.heading,
     alignment: opts.align,
+    keepNext: opts.keepNext,
+    keepLines: opts.keepLines,
+    pageBreakBefore: opts.pageBreakBefore,
     spacing: { after: 90 },
     children: [docText(text, opts)]
   });
@@ -743,12 +762,6 @@ function docCell(children: any[], opts: { width?: number; fill?: string; span?: 
     columnSpan: opts.span,
     shading: opts.fill ? { fill: opts.fill } : undefined,
     margins: { top: 90, bottom: 90, left: 90, right: 90 },
-    borders: {
-      top: { style: BorderStyle.SINGLE, size: 1, color: "777777" },
-      bottom: { style: BorderStyle.SINGLE, size: 1, color: "777777" },
-      left: { style: BorderStyle.SINGLE, size: 1, color: "777777" },
-      right: { style: BorderStyle.SINGLE, size: 1, color: "777777" }
-    },
     children: children.length ? children : [docP("")]
   });
 }
@@ -847,8 +860,9 @@ async function buildApoyoEducativoHeader(data: any) {
   return new Header({
     children: [
       new Table({
-        width: { size: 100, type: WidthType.PERCENTAGE },
+        width: { size: 10080, type: WidthType.DXA },
         layout: TableLayoutType.FIXED,
+        columnWidths: [7800, 2280],
         borders: {
           top: DOCX_NO_BORDER,
           left: DOCX_NO_BORDER,
@@ -884,40 +898,57 @@ async function buildApoyoEducativoHeader(data: any) {
             ]
           })
         ]
+      }),
+      new Paragraph({
+        alignment: AlignmentType.RIGHT,
+        spacing: { before: 0, after: 40 },
+        children: [new TextRun({ children: ["Página ", PageNumber.CURRENT, " de ", PageNumber.TOTAL_PAGES_IN_SECTION], size: 18, color: "666666" })]
       })
     ]
   });
 }
 
 function rowKV(label: string, value: any) {
-  return new TableRow({ children: [docCell([docP(label, { bold: true })], { width: 3600, fill: "F2F2F2" }), docCell([docP(value || "")], { width: 5760 })] });
+  return new TableRow({ cantSplit: true, children: [docCell([docP(label, { bold: true })], { width: 3600, fill: "F2F2F2" }), docCell([docP(value || "")], { width: 6480 })] });
 }
 
 function supportTable(title: string, rows: any[], mode: "metodologica" | "evaluativa", responsable: string) {
   const header = mode === "metodologica"
     ? ["Estrategia Implementada", "Intensidad y frecuencia", "Responsable", "Observaciones"]
     : ["Estrategia Evaluativa", "Evidencia", "Responsable", "Observaciones"];
+  const columnWidths = [3000, 2100, 2200, 2780];
+  const fullTableWidth = columnWidths.reduce((sum, width) => sum + width, 0);
   const body = rows.length ? rows : [{ estrategia: "No aplica", intensidad: "No aplica", evidencia: "No aplica", observaciones: "No aplica" }];
   return [
-    docP(title, { bold: true }),
     new Table({
-      width: { size: 100, type: WidthType.PERCENTAGE },
+      width: { size: 10080, type: WidthType.DXA },
       layout: TableLayoutType.FIXED,
+      columnWidths,
       rows: [
-        new TableRow({ children: header.map((h) => docCell([docP(h, { bold: true, align: AlignmentType.CENTER })], { fill: "EAF2F8" })) }),
+        new TableRow({
+          tableHeader: true,
+          cantSplit: true,
+          children: [docCell([docP(title, { bold: true, size: 21 })], { width: fullTableWidth, span: header.length, fill: "D9EAF7" })]
+        }),
+        new TableRow({
+          tableHeader: true,
+          cantSplit: true,
+          children: header.map((h, index) => docCell([docP(h, { bold: true, align: AlignmentType.CENTER })], { width: columnWidths[index], fill: "EAF2F8" }))
+        }),
         ...body.map((item) => new TableRow({
+          cantSplit: true,
           children: mode === "metodologica"
             ? [
-                docCell([docP(item.estrategia)]),
-                docCell([docP(item.intensidad)]),
-                docCell([docP(responsable)]),
-                docCell([docP(item.observaciones)])
+                docCell([docP(item.estrategia)], { width: columnWidths[0] }),
+                docCell([docP(item.intensidad)], { width: columnWidths[1] }),
+                docCell([docP(responsable)], { width: columnWidths[2] }),
+                docCell([docP(item.observaciones)], { width: columnWidths[3] })
               ]
             : [
-                docCell([docP(item.estrategia)]),
-                docCell([docP(item.evidencia)]),
-                docCell([docP(responsable)]),
-                docCell([docP(item.observaciones)])
+                docCell([docP(item.estrategia)], { width: columnWidths[0] }),
+                docCell([docP(item.evidencia)], { width: columnWidths[1] }),
+                docCell([docP(responsable)], { width: columnWidths[2] }),
+                docCell([docP(item.observaciones)], { width: columnWidths[3] })
               ]
         }))
       ]
@@ -926,31 +957,35 @@ function supportTable(title: string, rows: any[], mode: "metodologica" | "evalua
   ];
 }
 
-async function buildApoyoEducativoDocx(data: any) {
-  const header = await buildApoyoEducativoHeader(data);
-  const curricularMetodo = data.items.filter((x: any) => x.seccion === "curricular" && x.modo === "metodologica");
-  const curricularEval = data.items.filter((x: any) => x.modo === "evaluativa" && x.seccion === "curricular");
-  const materialMetodo = data.items.filter((x: any) => x.seccion === "material");
-  const organizativoMetodo = data.items.filter((x: any) => x.seccion === "organizativo");
-  const evaluativasGenerales = data.items.filter((x: any) => x.modo === "evaluativa");
-  const seguimientoRows = Array.from({ length: 5 }, (_, index) =>
+function buildApoyoEducativoBody(data: any) {
+  const items = Array.isArray(data.items) ? data.items : [];
+  const curricularMetodo = items.filter((x: any) => x.seccion === "curricular" && x.modo === "metodologica");
+  const curricularEval = items.filter((x: any) => x.modo === "evaluativa" && x.seccion === "curricular");
+  const materialMetodo = items.filter((x: any) => x.seccion === "material");
+  const organizativoMetodo = items.filter((x: any) => x.seccion === "organizativo");
+  const evaluativasGenerales = items.filter((x: any) => x.modo === "evaluativa");
+  const seguimientoColumnWidths = [1200, 1900, 2500, 2800, 1680];
+  const seguimientoRows = (items.length ? items : [{}]).map((item: any) =>
     new TableRow({
+      cantSplit: true,
       children: [
-        docCell([docP("")]),
-        docCell([docP("")]),
-        docCell([docP("")]),
-        docCell([docP("")]),
-        docCell([docP(index === 0 ? data.responsable : "")])
-      ]
+        data.periodoFechaInicio || "",
+        item.estrategia || "",
+        item.resultadosObservados || item.evidencia || item.observaciones || "",
+        item.ajustesRequeridos || item.ajustes || "",
+        data.responsable || ""
+      ].map((value, index) => docCell([docP(value)], { width: seguimientoColumnWidths[index] }))
     })
   );
 
   const children: any[] = [
-    docP("Plantilla para Registro de Apoyos Educativos", { bold: true, size: 28, align: AlignmentType.CENTER }),
-    docP("I. Datos Administrativos", { bold: true, heading: HeadingLevel.HEADING_2 }),
+    docP("Plantilla para Registro de Apoyos Educativos", { bold: true, size: 28, align: AlignmentType.CENTER, keepNext: true }),
     new Table({
-      width: { size: 100, type: WidthType.PERCENTAGE },
+      width: { size: 10080, type: WidthType.DXA },
+      layout: TableLayoutType.FIXED,
+      columnWidths: [3600, 6480],
       rows: [
+        new TableRow({ tableHeader: true, cantSplit: true, children: [docCell([docP("I. Datos Administrativos", { bold: true, size: 21 })], { width: 10080, span: 2, fill: "D9EAF7" })] }),
         rowKV("Dirección Regional", data.regional),
         rowKV("Circuito Educativo", data.circuito),
         rowKV("Institución Educativa", data.institucion),
@@ -963,10 +998,13 @@ async function buildApoyoEducativoDocx(data: any) {
         rowKV("Fecha", data.fecha)
       ]
     }),
-    docP("II. Información General de la Persona Estudiante", { bold: true, heading: HeadingLevel.HEADING_2 }),
+    docP(""),
     new Table({
-      width: { size: 100, type: WidthType.PERCENTAGE },
+      width: { size: 10080, type: WidthType.DXA },
+      layout: TableLayoutType.FIXED,
+      columnWidths: [3600, 6480],
       rows: [
+        new TableRow({ tableHeader: true, cantSplit: true, children: [docCell([docP("II. Información General de la Persona Estudiante", { bold: true, size: 21 })], { width: 10080, span: 2, fill: "D9EAF7" })] }),
         rowKV("Nombre completo", data.estudianteNombre),
         rowKV("Edad", data.edad),
         rowKV("Nivel Educativo", data.nivelFuncionamiento),
@@ -974,62 +1012,83 @@ async function buildApoyoEducativoDocx(data: any) {
         rowKV("Persona encargada legal", data.encargado)
       ]
     }),
-    docP("III. Apoyos Educativos Personales", { bold: true, heading: HeadingLevel.HEADING_2 }),
+    docP("III. Apoyos Educativos Personales", { bold: true, heading: HeadingLevel.HEADING_2, keepNext: true }),
     ...supportTable("Estrategias Metodológicas", [], "metodologica", data.responsable),
     ...supportTable("Estrategias Evaluativas", [], "evaluativa", data.responsable),
-    docP("IV. Apoyos Educativos Curriculares", { bold: true, heading: HeadingLevel.HEADING_2 }),
-    docP(`Nombre de Apoyo Educativo Curricular: ${String(data.tipoAdecuacion || "").toUpperCase()}.`, { bold: true }),
+    docP("IV. Apoyos Educativos Curriculares", { bold: true, heading: HeadingLevel.HEADING_2, keepNext: true }),
+    docP(`Nombre de Apoyo Educativo Curricular: ${String(data.tipoAdecuacion || "").toUpperCase()}.`, { bold: true, keepNext: true }),
     ...supportTable("Estrategias Metodológicas", curricularMetodo, "metodologica", data.responsable),
     ...supportTable("Estrategias Evaluativas", curricularEval, "evaluativa", data.responsable),
-    docP("V. Apoyos Educativos Materiales y Tecnológicos", { bold: true, heading: HeadingLevel.HEADING_2 }),
+    docP("V. Apoyos Educativos Materiales y Tecnológicos", { bold: true, heading: HeadingLevel.HEADING_2, keepNext: true }),
     ...supportTable("Estrategias Metodológicas", materialMetodo, "metodologica", data.responsable),
     ...supportTable("Estrategias Evaluativas", evaluativasGenerales, "evaluativa", data.responsable),
-    docP("VI. Apoyos Educativos Organizativos", { bold: true, heading: HeadingLevel.HEADING_2 }),
+    docP("VI. Apoyos Educativos Organizativos", { bold: true, heading: HeadingLevel.HEADING_2, keepNext: true }),
     ...supportTable("Estrategias Metodológicas", organizativoMetodo, "metodologica", data.responsable),
     ...supportTable("Estrategias Evaluativas", evaluativasGenerales, "evaluativa", data.responsable),
-    docP("VII. Seguimiento y Valoración de los Apoyos", { bold: true, heading: HeadingLevel.HEADING_2 }),
     new Table({
-      width: { size: 100, type: WidthType.PERCENTAGE },
+      width: { size: 10080, type: WidthType.DXA },
+      layout: TableLayoutType.FIXED,
+      columnWidths: seguimientoColumnWidths,
       rows: [
-        new TableRow({ children: ["Fecha", "Apoyo implementado", "Resultados observados", "Ajustes requeridos", "Responsable"].map((h) => docCell([docP(h, { bold: true })], { fill: "F2F2F2" })) }),
+        new TableRow({
+          tableHeader: true,
+          cantSplit: true,
+          children: [docCell([docP("VII. Seguimiento y Valoración de los Apoyos", { bold: true, size: 21 })], { width: 10080, span: 5, fill: "D9EAF7" })]
+        }),
+        new TableRow({
+          tableHeader: true,
+          cantSplit: true,
+          children: ["Fecha", "Apoyo implementado", "Resultados observados", "Ajustes requeridos", "Responsable"].map((h, index) => docCell([docP(h, { bold: true, align: AlignmentType.CENTER })], { width: seguimientoColumnWidths[index], fill: "F2F2F2" }))
+        }),
         ...seguimientoRows
       ]
     }),
     docP(""),
     new Table({
-      width: { size: 100, type: WidthType.PERCENTAGE },
+      width: { size: 10080, type: WidthType.DXA },
       layout: TableLayoutType.FIXED,
+      columnWidths: [2800, 2400, 3400, 1480],
       rows: [
         new TableRow({
+          tableHeader: true,
+          cantSplit: true,
+          children: [docCell([docP("Firmas y validación", { bold: true, size: 21 })], { width: 10080, span: 4, fill: "D9EAF7" })]
+        }),
+        new TableRow({
+          tableHeader: true,
+          cantSplit: true,
           children: [
-            docCell([docP("Actor", { bold: true })], { width: 3000, fill: "B7B7B7" }),
-            docCell([docP("Nombre Completo", { bold: true })], { width: 2600, fill: "B7B7B7" }),
-            docCell([docP("Firma", { bold: true })], { width: 3300, fill: "B7B7B7" }),
-            docCell([docP("Puesto / Parentesco", { bold: true })], { width: 1700, fill: "B7B7B7" })
+            docCell([docP("Actor", { bold: true })], { width: 2800, fill: "B7B7B7" }),
+            docCell([docP("Nombre Completo", { bold: true })], { width: 2400, fill: "B7B7B7" }),
+            docCell([docP("Firma", { bold: true })], { width: 3400, fill: "B7B7B7" }),
+            docCell([docP("Puesto / Parentesco", { bold: true })], { width: 1480, fill: "B7B7B7" })
           ]
         }),
         new TableRow({
+          cantSplit: true,
           children: [
-            docCell([docP("Persona que elabora el informe", { bold: true })], { width: 3000 }),
-            docCell([docP(data.docente)], { width: 2600 }),
-            docCell([docP("")], { width: 3300 }),
-            docCell([docP(data.puestoDocente || "Docente")], { width: 1700 })
+            docCell([docP("Persona que elabora el informe", { bold: true })], { width: 2800 }),
+            docCell([docP(data.docente)], { width: 2400 }),
+            docCell([docP("")], { width: 3400 }),
+            docCell([docP(data.puestoDocente || "Docente")], { width: 1480 })
           ]
         }),
         new TableRow({
+          cantSplit: true,
           children: [
-            docCell([docP("Persona directora del Centro Educativo", { bold: true })], { width: 3000 }),
-            docCell([docP(data.directoraNombre || "")], { width: 2600 }),
-            docCell([docP("")], { width: 3300 }),
-            docCell([docP(data.directoraPuesto || "Directora del Centro Educativo")], { width: 1700 })
+            docCell([docP("Persona directora del Centro Educativo", { bold: true })], { width: 2800 }),
+            docCell([docP(data.directoraNombre || "")], { width: 2400 }),
+            docCell([docP("")], { width: 3400 }),
+            docCell([docP(data.directoraPuesto || "Directora del Centro Educativo")], { width: 1480 })
           ]
         }),
         new TableRow({
+          cantSplit: true,
           children: [
-            docCell([docP("Padre/Madre/Encargado legal", { bold: true })], { width: 3000 }),
-            docCell([docP(data.encargado)], { width: 2600 }),
-            docCell([docP("")], { width: 3300 }),
-            docCell([docP(data.encargadoParentesco || "Encargado legal")], { width: 1700 })
+            docCell([docP("Padre/Madre/Encargado legal", { bold: true })], { width: 2800 }),
+            docCell([docP(data.encargado)], { width: 2400 }),
+            docCell([docP("")], { width: 3400 }),
+            docCell([docP(data.encargadoParentesco || "Encargado legal")], { width: 1480 })
           ]
         })
       ]
@@ -1037,20 +1096,25 @@ async function buildApoyoEducativoDocx(data: any) {
     docP("Cc. Expediente único del proceso educativo de la persona estudiante.", { size: 18 })
   ];
 
-  const doc = new Document({
-    sections: [
-      {
-        properties: {
-          page: {
-            margin: { top: 900, right: 1080, bottom: 900, left: 1080, header: 360, footer: 360 }
-          }
-        },
-        headers: {
-          default: header
-        },
-        children
+  return children;
+}
+
+async function buildApoyoEducativoDocx(data: any) {
+  const reports = Array.isArray(data) ? data : [data];
+  const sections = await Promise.all(reports.map(async (report: any) => ({
+    properties: {
+      type: SectionType.NEXT_PAGE,
+      page: {
+        margin: { top: 1700, right: 1080, bottom: 900, left: 1080, header: 360, footer: 360 },
+        pageNumbers: { start: 1 }
       }
-    ]
+    },
+    headers: { default: await buildApoyoEducativoHeader(report) },
+    children: buildApoyoEducativoBody(report)
+  })));
+
+  const doc = new Document({
+    sections
   });
   return Packer.toBuffer(doc);
 }
@@ -1144,7 +1208,7 @@ async function applyTemplateHeaderFooter(generatedBuffer: Buffer, templateBuffer
     const templateZip = await JSZip.loadAsync(templateBuffer);
     const templateDocumentXml = await templateZip.file("word/document.xml")?.async("string");
     const templateRelsXml = await templateZip.file("word/_rels/document.xml.rels")?.async("string");
-    const generatedDocumentXml = await generatedZip.file("word/document.xml")?.async("string");
+    let generatedDocumentXml = await generatedZip.file("word/document.xml")?.async("string");
     let generatedRelsXml = await generatedZip.file("word/_rels/document.xml.rels")?.async("string");
     let contentTypesXml = await generatedZip.file("[Content_Types].xml")?.async("string");
 
@@ -1153,8 +1217,8 @@ async function applyTemplateHeaderFooter(generatedBuffer: Buffer, templateBuffer
     }
 
     const sectPrMatch = templateDocumentXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/);
-    const generatedSectPrMatch = generatedDocumentXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/);
-    if (!sectPrMatch || !generatedSectPrMatch) return generatedBuffer;
+    const generatedSectPrMatches = [...generatedDocumentXml.matchAll(/<w:sectPr[\s\S]*?<\/w:sectPr>/g)];
+    if (!sectPrMatch || !generatedSectPrMatches.length) return generatedBuffer;
 
     const relMap = new Map<string, string>();
     for (const match of templateRelsXml.matchAll(/<Relationship\b[^>]*>/g)) {
@@ -1181,17 +1245,26 @@ async function applyTemplateHeaderFooter(generatedBuffer: Buffer, templateBuffer
       if (!content) continue;
       generatedZip.file(sourcePath, content);
       const relsPath = `word/_rels/${ref.target}.rels`;
-      const relsContent = await templateZip.file(relsPath)?.async("uint8array");
-      if (relsContent) generatedZip.file(relsPath, relsContent);
+      const sourceRels = await templateZip.file(relsPath)?.async("string");
+      if (sourceRels) {
+        let rewrittenRels = sourceRels;
+        for (const relationshipMatch of sourceRels.matchAll(/<Relationship\b[^>]*>/g)) {
+          const relationship = relationshipMatch[0];
+          const target = getXmlAttr(relationship, "Target").replace(/\\/g, "/");
+          const mediaMatch = target.match(/(?:^|\/)media\/([^/]+)$/i);
+          if (!mediaMatch) continue;
+          const mediaName = mediaMatch[1];
+          const mediaContent = await templateZip.file(`word/media/${mediaName}`)?.async("uint8array");
+          if (!mediaContent) continue;
+          const copiedMediaName = `apoyo-footer-${index}-${mediaName}`;
+          generatedZip.file(`word/media/${copiedMediaName}`, mediaContent);
+          rewrittenRels = rewrittenRels.replace(`Target="${getXmlAttr(relationship, "Target")}"`, `Target="media/${copiedMediaName}"`);
+        }
+        generatedZip.file(relsPath, rewrittenRels);
+      }
       const partName = `/word/${ref.target}`;
       const contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml";
       contentTypesXml = upsertContentTypeOverride(contentTypesXml, partName, contentType);
-    }
-
-    for (const fileName of Object.keys(templateZip.files)) {
-      if (!/^word\/media\//i.test(fileName)) continue;
-      const content = await templateZip.file(fileName)?.async("uint8array");
-      if (content) generatedZip.file(fileName, content);
     }
 
     const templateContentTypes = await templateZip.file("[Content_Types].xml")?.async("string");
@@ -1209,9 +1282,12 @@ async function applyTemplateHeaderFooter(generatedBuffer: Buffer, templateBuffer
     }
 
     const refsXml = refs.map((ref) => ref.tag.replace(`r:id="${ref.oldId}"`, `r:id="${ref.newId}"`)).join("");
-    const cleanedSectPr = generatedSectPrMatch[0].replace(/<w:footerReference\b[^>]*\/>/g, "");
-    const nextSectPr = cleanedSectPr.replace(/(<w:pgSz\b|<w:pgMar\b|<\/w:sectPr>)/, `${refsXml}$1`);
-    generatedZip.file("word/document.xml", generatedDocumentXml.replace(generatedSectPrMatch[0], nextSectPr));
+    for (const generatedSectPrMatch of generatedSectPrMatches) {
+      const cleanedSectPr = generatedSectPrMatch[0].replace(/<w:footerReference\b[^>]*\/>/g, "");
+      const nextSectPr = cleanedSectPr.replace(/(<w:footnotePr\b|<w:endnotePr\b|<w:type\b|<w:pgSz\b|<w:pgMar\b|<\/w:sectPr>)/, `${refsXml}$1`);
+      generatedDocumentXml = generatedDocumentXml.replace(generatedSectPrMatch[0], nextSectPr);
+    }
+    generatedZip.file("word/document.xml", generatedDocumentXml);
     generatedZip.file("word/_rels/document.xml.rels", generatedRelsXml);
     generatedZip.file("[Content_Types].xml", contentTypesXml);
 
@@ -2308,6 +2384,7 @@ router.post("/apoyos-educativos/generar", uploadApoyoEducativo.single("plantilla
         al.Nombre AS AnioNombre,
         adPeriodo.PeriodoId,
         p.Nombre AS PeriodoNombre,
+        p.FechaInicio AS PeriodoFechaInicio,
         e.Identificacion,
         e.Nombre,
         e.PrimerApellido,
@@ -2411,22 +2488,25 @@ router.post("/apoyos-educativos/generar", uploadApoyoEducativo.single("plantilla
           u.Nombre,
           u.PrimerApellido,
           u.SegundoApellido,
-          u.Cargo
+          ui.Cargo AS Cargo
         FROM dbo.Usuario u
-        LEFT JOIN dbo.UsuarioRol ur
-          ON ur.UsuarioId = u.UsuarioId
+        INNER JOIN dbo.UsuarioInstitucion ui
+          ON ui.UsuarioId = u.UsuarioId
+         AND ui.InstitucionId = @institucionId
+         AND ui.Activo = 1
+        LEFT JOIN dbo.UsuarioInstitucionRol ur
+          ON ur.UsuarioInstitucionId = ui.UsuarioInstitucionId
          AND ur.Activo = 1
         LEFT JOIN dbo.Rol r
           ON r.RolId = ur.RolId
-        WHERE u.InstitucionId = @institucionId
-          AND u.Activo = 1
+        WHERE u.Activo = 1
           AND (
-            UPPER(ISNULL(u.Cargo, '')) LIKE '%DIRECTOR%'
+            UPPER(ISNULL(ui.Cargo, '')) LIKE '%DIRECTOR%'
             OR UPPER(ISNULL(r.Nombre, '')) LIKE '%DIRECTOR%'
           )
         ORDER BY
           CASE
-            WHEN UPPER(ISNULL(u.Cargo, '')) LIKE '%DIRECTOR%' THEN 0
+            WHEN UPPER(ISNULL(ui.Cargo, '')) LIKE '%DIRECTOR%' THEN 0
             WHEN UPPER(ISNULL(r.Nombre, '')) LIKE '%DIRECTOR%' THEN 1
             ELSE 2
           END,
@@ -2479,7 +2559,9 @@ router.post("/apoyos-educativos/generar", uploadApoyoEducativo.single("plantilla
           estrategia: catalogo.Descripcion,
           intensidad: ai.intensidad,
           evidencia: ai.evidencia,
-          observaciones: ai.observaciones
+          observaciones: ai.observaciones,
+          resultadosObservados: ai.observaciones,
+          ajustesRequeridos: ai.ajustes
         };
       });
       const dataInforme = {
@@ -2495,6 +2577,7 @@ router.post("/apoyos-educativos/generar", uploadApoyoEducativo.single("plantilla
         seccion: estudiante.Seccion,
         cursoLectivo: estudiante.AnioNombre,
         periodoLectivo: estudiante.PeriodoNombre,
+        periodoFechaInicio: formatDateOnlyApoyoCR(estudiante.PeriodoFechaInicio),
         fecha: formatDateApoyoCR(),
         estudianteNombre,
         edad: edadAniosMeses(estudiante.FechaNacimiento),
@@ -2586,9 +2669,12 @@ router.post("/apoyos-educativos/generar", uploadApoyoEducativo.single("plantilla
           )
         `);
       informesGenerados.push({
+        ApoyoEducativoId: apoyoEducativoId,
         ApoyoEducativoEstudianteId: Number(inserted.recordset[0]?.ApoyoEducativoEstudianteId || 0),
         EstudianteId: Number(estudiante.EstudianteId),
         GrupoId: Number(estudiante.GrupoId),
+        EstudianteNombre: joinNameParts([estudiante.Nombre, estudiante.PrimerApellido, estudiante.SegundoApellido]),
+        Seccion: estudiante.Seccion,
         InformeNombre: item.informeNombre,
         InformeGeneradoAt: inserted.recordset[0]?.InformeGeneradoAt
       });
@@ -2631,6 +2717,95 @@ router.post("/apoyos-educativos/generar", uploadApoyoEducativo.single("plantilla
   }
 });
 
+router.post("/apoyos-educativos/informes/lote/word", async (req, res) => {
+  try {
+    if (!assertCanAccessProfessorModule(req, res)) return;
+    const informeIds = Array.from(new Set(
+      parseMaybeJsonArray(req.body?.informeIds)
+        .map((item: any) => Number(item))
+        .filter((item: number) => Number.isFinite(item) && item > 0)
+    ));
+    if (!informeIds.length) return badRequest(res, "Seleccioná al menos un informe para imprimir");
+    if (informeIds.length > 2000) return badRequest(res, "El lote supera la cantidad máxima de informes permitida en una operación");
+
+    const pool = await getPool();
+    await ensureApoyoEducativoInformeColumns(pool);
+    const request = pool.request()
+      .input("usuarioId", sql.Int, getUserId(req));
+    const idPlaceholders = informeIds.map((id, index) => {
+      const parameterName = `informeId${index}`;
+      request.input(parameterName, sql.Int, id);
+      return `@${parameterName}`;
+    });
+
+    let filtroInstitucion = "";
+    if (!isSuperAdmin(req)) {
+      const institucionId = getInstitutionId(req, res);
+      if (institucionId === null) return;
+      request.input("institucionId", sql.Int, institucionId);
+      filtroInstitucion = "AND ae.InstitucionId = @institucionId";
+    }
+
+    const result = await request.query(`
+      SELECT
+        aee.ApoyoEducativoEstudianteId,
+        aee.ApoyoEducativoId,
+        aee.DatosInformeJson
+      FROM dbo.ApoyoEducativoEstudiante aee
+      INNER JOIN dbo.ApoyoEducativo ae
+        ON ae.ApoyoEducativoId = aee.ApoyoEducativoId
+       AND ae.Activo = 1
+      WHERE aee.ApoyoEducativoEstudianteId IN (${idPlaceholders.join(", ")})
+        AND aee.InformeDocx IS NOT NULL
+        AND ae.UsuarioId = @usuarioId
+        ${filtroInstitucion}
+    `);
+
+    const rows = (result.recordset || []).sort((left: any, right: any) =>
+      informeIds.indexOf(Number(left.ApoyoEducativoEstudianteId)) - informeIds.indexOf(Number(right.ApoyoEducativoEstudianteId))
+    );
+    if (rows.length !== informeIds.length) {
+      return res.status(404).json({ ok: false, message: "No se encontraron todos los informes seleccionados" });
+    }
+    const apoyoIds = new Set(rows.map((row: any) => Number(row.ApoyoEducativoId)));
+    if (apoyoIds.size !== 1) return badRequest(res, "Los informes para imprimir deben pertenecer a una misma generación");
+
+    let informes: any[];
+    try {
+      informes = rows.map((row: any) => JSON.parse(String(row.DatosInformeJson || "{}")));
+    } catch {
+      return badRequest(res, "Uno de los informes no tiene datos suficientes para combinarlo");
+    }
+    const baseBuffer = await buildApoyoEducativoDocx(informes);
+    const templateRequest = pool.request()
+      .input("id", sql.Int, Number(rows[0].ApoyoEducativoEstudianteId))
+      .input("usuarioId", sql.Int, getUserId(req));
+    if (!isSuperAdmin(req)) templateRequest.input("institucionId", sql.Int, Number(getAuth(req).institucionId));
+    const templateResult = await templateRequest.query(`
+      SELECT TOP 1 aee.InformeDocx
+      FROM dbo.ApoyoEducativoEstudiante aee
+      INNER JOIN dbo.ApoyoEducativo ae
+        ON ae.ApoyoEducativoId = aee.ApoyoEducativoId
+       AND ae.Activo = 1
+      WHERE aee.ApoyoEducativoEstudianteId = @id
+        AND aee.InformeDocx IS NOT NULL
+        AND ae.UsuarioId = @usuarioId
+        ${isSuperAdmin(req) ? "" : "AND ae.InstitucionId = @institucionId"}
+    `);
+    const combinedBuffer = await applyTemplateHeaderFooter(baseBuffer, templateResult.recordset[0]?.InformeDocx ? Buffer.from(templateResult.recordset[0].InformeDocx) : null);
+    const fileName = `apoyos-educativos-lote-${Date.now()}.docx`;
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
+    return res.send(combinedBuffer);
+  } catch (error) {
+    console.error("Error preparando lote de informes educativos:", error);
+    return res.status(500).json({ ok: false, message: "No se pudo preparar el lote de informes educativos" });
+  }
+});
+
 router.get("/apoyos-educativos/informes/:id/word", async (req, res) => {
   try {
     if (!assertCanAccessProfessorModule(req, res)) return;
@@ -2655,7 +2830,8 @@ router.get("/apoyos-educativos/informes/:id/word", async (req, res) => {
       SELECT TOP 1
         aee.InformeNombre,
         aee.InformeMimeType,
-        aee.InformeDocx
+        aee.InformeDocx,
+        aee.DatosInformeJson
       FROM dbo.ApoyoEducativoEstudiante aee
       INNER JOIN dbo.ApoyoEducativo ae
         ON ae.ApoyoEducativoId = aee.ApoyoEducativoId
@@ -2669,13 +2845,26 @@ router.get("/apoyos-educativos/informes/:id/word", async (req, res) => {
     const row = result.recordset[0];
     if (!row?.InformeDocx) return res.status(404).json({ ok: false, message: "No se encontró el informe educativo" });
 
+    if (!row.DatosInformeJson) {
+      return res.status(409).json({ ok: false, message: "Este informe no tiene datos para reconstruir el Word corregido. Debés generarlo de nuevo." });
+    }
+    let informeBuffer: Buffer;
+    try {
+      const dataInforme = JSON.parse(String(row.DatosInformeJson));
+      const correctedBuffer = await buildApoyoEducativoDocx(dataInforme);
+      informeBuffer = await applyTemplateHeaderFooter(correctedBuffer, Buffer.from(row.InformeDocx));
+    } catch (error) {
+      console.error("No se pudo reconstruir el informe educativo guardado:", error);
+      return res.status(500).json({ ok: false, message: "No se pudo regenerar el Word con el formato corregido" });
+    }
+
     const fileName = String(row.InformeNombre || `informe-apoyo-${id}.docx`).replace(/["\r\n]/g, "");
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
     res.setHeader("Content-Type", row.InformeMimeType || "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
     res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
-    return res.send(Buffer.from(row.InformeDocx));
+    return res.send(informeBuffer);
   } catch (error) {
     console.error("Error descargando informe educativo:", error);
     return res.status(500).json({ ok: false, message: "No se pudo descargar el informe educativo" });
@@ -3861,13 +4050,17 @@ async function buildReporteFormalData(
         u.Nombre AS ProfesorNombre,
         u.PrimerApellido AS ProfesorPrimerApellido,
         u.SegundoApellido AS ProfesorSegundoApellido,
-        u.Cargo AS ProfesorCargo
+        ui.Cargo AS ProfesorCargo
       FROM dbo.Institucion i
       INNER JOIN dbo.Grupo g ON g.InstitucionId = i.InstitucionId AND g.GrupoId = @grupoId
       INNER JOIN dbo.Materia m ON m.MateriaId = @materiaId
       INNER JOIN dbo.AnioLectivo al ON al.AnioLectivoId = @anioLectivoId
       LEFT JOIN dbo.Periodo p ON p.PeriodoId = @periodoId
       LEFT JOIN dbo.Usuario u ON u.UsuarioId = @usuarioId
+      LEFT JOIN dbo.UsuarioInstitucion ui
+        ON ui.UsuarioId = u.UsuarioId
+       AND ui.InstitucionId = @institucionId
+       AND ui.Activo = 1
       WHERE i.InstitucionId = @institucionId
     `);
 
@@ -5741,10 +5934,12 @@ async function cargarAlertaTempranaContexto(req: any, res: any, params: { grupoI
   const teacherResult = await pool.request().input("usuarioId", sql.Int, Number(asignacion.UsuarioId || getUserId(req))).query(`SELECT TOP 1 Titulo, Nombre, PrimerApellido, SegundoApellido FROM dbo.Usuario WHERE UsuarioId = @usuarioId`);
   const directorResult = await pool.request().input("institucionId", sql.Int, institutionId).query(`
     SELECT TOP 1 u.Titulo, u.Nombre, u.PrimerApellido, u.SegundoApellido
-    FROM dbo.Usuario u LEFT JOIN dbo.UsuarioRol ur ON ur.UsuarioId=u.UsuarioId AND ur.Activo=1
+    FROM dbo.Usuario u
+    INNER JOIN dbo.UsuarioInstitucion ui ON ui.UsuarioId = u.UsuarioId AND ui.InstitucionId = @institucionId AND ui.Activo = 1
+    LEFT JOIN dbo.UsuarioInstitucionRol ur ON ur.UsuarioInstitucionId = ui.UsuarioInstitucionId AND ur.Activo = 1
     LEFT JOIN dbo.Rol r ON r.RolId=ur.RolId
-    WHERE u.InstitucionId=@institucionId AND u.Activo=1 AND (UPPER(ISNULL(u.Cargo,'')) LIKE '%DIRECTOR%' OR UPPER(ISNULL(r.Nombre,'')) LIKE '%DIRECTOR%')
-    ORDER BY CASE WHEN UPPER(ISNULL(u.Cargo,'')) LIKE '%DIRECTOR%' THEN 0 ELSE 1 END, u.UsuarioId
+    WHERE u.Activo=1 AND (UPPER(ISNULL(ui.Cargo,'')) LIKE '%DIRECTOR%' OR UPPER(ISNULL(r.Nombre,'')) LIKE '%DIRECTOR%')
+    ORDER BY CASE WHEN UPPER(ISNULL(ui.Cargo,'')) LIKE '%DIRECTOR%' THEN 0 ELSE 1 END, u.UsuarioId
   `);
   const generatedResult = await pool.request()
     .input("institucionId", sql.Int, institutionId).input("grupoId", sql.Int, params.grupoId).input("materiaId", sql.Int, params.materiaId)
