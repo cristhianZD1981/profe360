@@ -853,9 +853,10 @@ async function agregarEncabezadoExcel(workbook: ExcelJS.Workbook, sheet: ExcelJS
   }
 }
 
-async function buildApoyoEducativoHeader(data: any) {
+async function buildApoyoEducativoHeader(data: any, totalPagesForDocument = false) {
   const membrete = await fetchDocxImage(data.membreteUrl, 506, 68, "Membrete institucional");
   const logo = await fetchDocxImage(data.logoUrl, 144, 68, "Logo institucional");
+  const totalPagesField = totalPagesForDocument ? PageNumber.TOTAL_PAGES : PageNumber.TOTAL_PAGES_IN_SECTION;
 
   return new Header({
     children: [
@@ -902,7 +903,7 @@ async function buildApoyoEducativoHeader(data: any) {
       new Paragraph({
         alignment: AlignmentType.RIGHT,
         spacing: { before: 0, after: 40 },
-        children: [new TextRun({ children: ["Página ", PageNumber.CURRENT, " de ", PageNumber.TOTAL_PAGES_IN_SECTION], size: 18, color: "666666" })]
+        children: [new TextRun({ children: ["Página ", PageNumber.CURRENT, " de ", totalPagesField], size: 18, color: "666666" })]
       })
     ]
   });
@@ -1099,7 +1100,7 @@ function buildApoyoEducativoBody(data: any) {
   return children;
 }
 
-async function buildApoyoEducativoDocx(data: any) {
+async function buildApoyoEducativoDocx(data: any, options: { totalPagesForDocument?: boolean } = {}) {
   const reports = Array.isArray(data) ? data : [data];
   const sections = await Promise.all(reports.map(async (report: any) => ({
     properties: {
@@ -1109,11 +1110,12 @@ async function buildApoyoEducativoDocx(data: any) {
         pageNumbers: { start: 1 }
       }
     },
-    headers: { default: await buildApoyoEducativoHeader(report) },
+    headers: { default: await buildApoyoEducativoHeader(report, options.totalPagesForDocument === true) },
     children: buildApoyoEducativoBody(report)
   })));
 
   const doc = new Document({
+    features: { updateFields: true },
     sections
   });
   return Packer.toBuffer(doc);
@@ -1200,7 +1202,11 @@ function upsertContentTypeDefault(contentTypesXml: string, extension: string, co
   );
 }
 
-async function applyTemplateHeaderFooter(generatedBuffer: Buffer, templateBuffer?: Buffer | null) {
+async function applyTemplateHeaderFooter(
+  generatedBuffer: Buffer,
+  templateBuffer?: Buffer | null,
+  options: { includeHeader?: boolean; includePageNumberInTemplateHeader?: boolean } = {}
+) {
   if (!templateBuffer?.length) return generatedBuffer;
 
   try {
@@ -1220,29 +1226,45 @@ async function applyTemplateHeaderFooter(generatedBuffer: Buffer, templateBuffer
     const generatedSectPrMatches = [...generatedDocumentXml.matchAll(/<w:sectPr[\s\S]*?<\/w:sectPr>/g)];
     if (!sectPrMatch || !generatedSectPrMatches.length) return generatedBuffer;
 
-    const relMap = new Map<string, string>();
+    const relMap = new Map<string, { target: string; type: string }>();
     for (const match of templateRelsXml.matchAll(/<Relationship\b[^>]*>/g)) {
       const rel = match[0];
       const id = getXmlAttr(rel, "Id");
       const target = getXmlAttr(rel, "Target");
-      if (id && target) relMap.set(id, target);
+      const type = getXmlAttr(rel, "Type");
+      if (id && target) relMap.set(id, { target, type });
     }
 
-    const refs: Array<{ tag: string; oldId: string; target: string; newId: string }> = [];
+    const refs: Array<{ tag: string; oldId: string; target: string; relationType: string; newId: string; kind: "header" | "footer" }> = [];
     let index = 1;
-    for (const match of sectPrMatch[0].matchAll(/<w:(footerReference)\b[^>]*r:id="([^"]+)"[^>]*\/>/g)) {
+    for (const match of sectPrMatch[0].matchAll(/<w:(header|footer)Reference\b[^>]*\/>/g)) {
       const tag = match[0];
-      const oldId = match[2];
-      const target = relMap.get(oldId);
-      if (!target || !/^(header|footer)\d+\.xml$/i.test(target)) continue;
-      refs.push({ tag, oldId, target, newId: `rIdApoyo${index++}` });
+      const kind = match[1] as "header" | "footer";
+      if (kind === "header" && !options.includeHeader) continue;
+      const oldId = getXmlAttr(tag, "r:id");
+      const relationship = relMap.get(oldId);
+      if (!relationship || !/^(header|footer)\d+\.xml$/i.test(relationship.target)) continue;
+      refs.push({
+        tag,
+        oldId,
+        target: relationship.target,
+        relationType: relationship.type || `http://schemas.openxmlformats.org/officeDocument/2006/relationships/${kind}`,
+        newId: `rIdApoyoTemplate${index++}`,
+        kind
+      });
     }
     if (!refs.length) return generatedBuffer;
 
     for (const ref of refs) {
       const sourcePath = `word/${ref.target}`;
-      const content = await templateZip.file(sourcePath)?.async("uint8array");
+      let content = await templateZip.file(sourcePath)?.async("string");
       if (!content) continue;
+      const containsPageNumber = /\bPAGE\b/.test(content);
+      const containsPageCount = /\b(?:SECTIONPAGES|NUMPAGES)\b/.test(content);
+      if (ref.kind === "header" && options.includePageNumberInTemplateHeader && (!containsPageNumber || !containsPageCount)) {
+        const pageNumberParagraph = '<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t xml:space="preserve">Página </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t xml:space="preserve"> de </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> NUMPAGES </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>';
+        content = content.replace("</w:hdr>", `${pageNumberParagraph}</w:hdr>`);
+      }
       generatedZip.file(sourcePath, content);
       const relsPath = `word/_rels/${ref.target}.rels`;
       const sourceRels = await templateZip.file(relsPath)?.async("string");
@@ -1251,19 +1273,23 @@ async function applyTemplateHeaderFooter(generatedBuffer: Buffer, templateBuffer
         for (const relationshipMatch of sourceRels.matchAll(/<Relationship\b[^>]*>/g)) {
           const relationship = relationshipMatch[0];
           const target = getXmlAttr(relationship, "Target").replace(/\\/g, "/");
-          const mediaMatch = target.match(/(?:^|\/)media\/([^/]+)$/i);
+          if (getXmlAttr(relationship, "TargetMode").toLowerCase() === "external") continue;
+          const mediaMatch = target.match(/(?:^|\.\.\/|\/)media\/([^/]+)$/i);
           if (!mediaMatch) continue;
           const mediaName = mediaMatch[1];
           const mediaContent = await templateZip.file(`word/media/${mediaName}`)?.async("uint8array");
           if (!mediaContent) continue;
-          const copiedMediaName = `apoyo-footer-${index}-${mediaName}`;
+          const copiedMediaName = `apoyo-template-${ref.kind}-${index}-${mediaName}`;
           generatedZip.file(`word/media/${copiedMediaName}`, mediaContent);
-          rewrittenRels = rewrittenRels.replace(`Target="${getXmlAttr(relationship, "Target")}"`, `Target="media/${copiedMediaName}"`);
+          const rewrittenRelationship = relationship.replace(/Target="[^"]+"/, `Target="media/${copiedMediaName}"`);
+          rewrittenRels = rewrittenRels.replace(relationship, rewrittenRelationship);
         }
         generatedZip.file(relsPath, rewrittenRels);
+      } else {
+        generatedZip.remove(relsPath);
       }
       const partName = `/word/${ref.target}`;
-      const contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml";
+      const contentType = `application/vnd.openxmlformats-officedocument.wordprocessingml.${ref.kind}+xml`;
       contentTypesXml = upsertContentTypeOverride(contentTypesXml, partName, contentType);
     }
 
@@ -1277,13 +1303,17 @@ async function applyTemplateHeaderFooter(generatedBuffer: Buffer, templateBuffer
     for (const ref of refs) {
       generatedRelsXml = generatedRelsXml.replace(
         "</Relationships>",
-        `<Relationship Id="${ref.newId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="${ref.target}"/></Relationships>`
+        `<Relationship Id="${ref.newId}" Type="${ref.relationType}" Target="${ref.target}"/></Relationships>`
       );
     }
 
     const refsXml = refs.map((ref) => ref.tag.replace(`r:id="${ref.oldId}"`, `r:id="${ref.newId}"`)).join("");
+    const templateHasHeader = refs.some((ref) => ref.kind === "header");
+    const templateHasFooter = refs.some((ref) => ref.kind === "footer");
     for (const generatedSectPrMatch of generatedSectPrMatches) {
-      const cleanedSectPr = generatedSectPrMatch[0].replace(/<w:footerReference\b[^>]*\/>/g, "");
+      let cleanedSectPr = generatedSectPrMatch[0];
+      if (templateHasHeader) cleanedSectPr = cleanedSectPr.replace(/<w:headerReference\b[^>]*\/>/g, "");
+      if (templateHasFooter) cleanedSectPr = cleanedSectPr.replace(/<w:footerReference\b[^>]*\/>/g, "");
       const nextSectPr = cleanedSectPr.replace(/(<w:footnotePr\b|<w:endnotePr\b|<w:type\b|<w:pgSz\b|<w:pgMar\b|<\/w:sectPr>)/, `${refsXml}$1`);
       generatedDocumentXml = generatedDocumentXml.replace(generatedSectPrMatch[0], nextSectPr);
     }
@@ -2299,6 +2329,72 @@ router.get("/apoyos-educativos/bootstrap", async (req, res) => {
   }
 });
 
+router.get("/apoyos-educativos/informes/agrupables", async (req, res) => {
+  try {
+    if (!assertCanAccessProfessorModule(req, res)) return;
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+
+    const pool = await getPool();
+    if (!(await ensureApoyoEducativoTablesReady(pool))) return ok(res, []);
+    await ensureApoyoEducativoInformeColumns(pool);
+
+    const request = pool.request().input("usuarioId", sql.Int, getUserId(req));
+    let filtroInstitucion = "";
+    if (!isSuperAdmin(req)) {
+      const institucionId = getInstitutionId(req, res);
+      if (institucionId === null) return;
+      request.input("institucionId", sql.Int, institucionId);
+      filtroInstitucion = "AND ae.InstitucionId = @institucionId";
+    }
+
+    const result = await request.query(`
+      SELECT
+        ae.ApoyoEducativoId,
+        aee.ApoyoEducativoEstudianteId,
+        aee.EstudianteId,
+        aee.GrupoId,
+        NULLIF(LTRIM(RTRIM(JSON_VALUE(informe.DatosJson, '$.cursoLectivo'))), '') AS AnioLectivo,
+        NULLIF(LTRIM(RTRIM(JSON_VALUE(informe.DatosJson, '$.periodoLectivo'))), '') AS PeriodoNombre,
+        NULLIF(LTRIM(RTRIM(JSON_VALUE(informe.DatosJson, '$.estudianteNombre'))), '') AS EstudianteNombre,
+        CASE
+          WHEN CHARINDEX('-', LTRIM(RTRIM(ISNULL(g.Nombre, N'')))) > 0
+            THEN LTRIM(RTRIM(LEFT(g.Nombre, CHARINDEX('-', LTRIM(RTRIM(g.Nombre))) - 1)))
+          ELSE LTRIM(RTRIM(ISNULL(g.Nombre, N'')))
+        END AS GradoNombre,
+        g.Nombre AS Seccion,
+        aee.InformeNombre,
+        aee.InformeGeneradoAt,
+        aee.PlantillaNombre
+      FROM dbo.ApoyoEducativoEstudiante aee
+      INNER JOIN dbo.ApoyoEducativo ae
+        ON ae.ApoyoEducativoId = aee.ApoyoEducativoId
+       AND ae.Activo = 1
+      INNER JOIN dbo.Grupo g
+        ON g.GrupoId = aee.GrupoId
+      CROSS APPLY (
+        SELECT CASE WHEN ISJSON(aee.DatosInformeJson) = 1 THEN aee.DatosInformeJson ELSE N'{}' END AS DatosJson
+      ) informe
+      WHERE ae.UsuarioId = @usuarioId
+        ${filtroInstitucion}
+        AND aee.InformeGeneradoAt IS NOT NULL
+        AND aee.InformeNombre IS NOT NULL
+        AND aee.InformeDocx IS NOT NULL
+        AND ISJSON(aee.DatosInformeJson) = 1
+      ORDER BY
+        TRY_CONVERT(INT, LEFT(JSON_VALUE(informe.DatosJson, '$.cursoLectivo'), 4)) DESC,
+        aee.InformeGeneradoAt DESC,
+        aee.ApoyoEducativoEstudianteId DESC
+    `);
+
+    return ok(res, result.recordset || []);
+  } catch (error) {
+    console.error("Error cargando informes educativos agrupables:", error);
+    return res.status(500).json({ ok: false, message: "No se pudieron cargar los informes educativos disponibles" });
+  }
+});
+
 router.post("/apoyos-educativos/generar", uploadApoyoEducativo.single("plantilla"), async (req, res) => {
   const transaction = new sql.Transaction(await getPool());
 
@@ -2592,7 +2688,10 @@ router.post("/apoyos-educativos/generar", uploadApoyoEducativo.single("plantilla
         items
       };
       const baseBuffer = await buildApoyoEducativoDocx(dataInforme);
-      const buffer = await applyTemplateHeaderFooter(baseBuffer, (req as any).file?.buffer || null);
+      const buffer = await applyTemplateHeaderFooter(baseBuffer, (req as any).file?.buffer || null, {
+        includeHeader: true,
+        includePageNumberInTemplateHeader: true
+      });
       const informeNombre = `informe-apoyo-${String(estudianteNombre || estudiante.EstudianteId).replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 80)}.docx`;
       informesPreparados.push({ estudiante, dataInforme, buffer, informeNombre });
     }
@@ -2750,7 +2849,8 @@ router.post("/apoyos-educativos/informes/lote/word", async (req, res) => {
       SELECT
         aee.ApoyoEducativoEstudianteId,
         aee.ApoyoEducativoId,
-        aee.DatosInformeJson
+        aee.DatosInformeJson,
+        aee.InformeDocx
       FROM dbo.ApoyoEducativoEstudiante aee
       INNER JOIN dbo.ApoyoEducativo ae
         ON ae.ApoyoEducativoId = aee.ApoyoEducativoId
@@ -2803,6 +2903,125 @@ router.post("/apoyos-educativos/informes/lote/word", async (req, res) => {
   } catch (error) {
     console.error("Error preparando lote de informes educativos:", error);
     return res.status(500).json({ ok: false, message: "No se pudo preparar el lote de informes educativos" });
+  }
+});
+
+router.post("/apoyos-educativos/informes/lote/pdf", async (req, res) => {
+  try {
+    if (!assertCanAccessProfessorModule(req, res)) return;
+    const informeIds = Array.from(new Set(
+      parseMaybeJsonArray(req.body?.informeIds)
+        .map((item: any) => Number(item))
+        .filter((item: number) => Number.isFinite(item) && item > 0)
+    ));
+    if (!informeIds.length) return badRequest(res, "Seleccioná al menos un informe para descargar");
+    if (informeIds.length > 100) return badRequest(res, "El PDF puede incluir como máximo 100 informes por descarga");
+
+    const pool = await getPool();
+    await ensureApoyoEducativoInformeColumns(pool);
+    const request = pool.request().input("usuarioId", sql.Int, getUserId(req));
+    const idPlaceholders = informeIds.map((id, index) => {
+      const parameterName = `informeId${index}`;
+      request.input(parameterName, sql.Int, id);
+      return `@${parameterName}`;
+    });
+
+    let filtroInstitucion = "";
+    if (!isSuperAdmin(req)) {
+      const institucionId = getInstitutionId(req, res);
+      if (institucionId === null) return;
+      request.input("institucionId", sql.Int, institucionId);
+      filtroInstitucion = "AND ae.InstitucionId = @institucionId";
+    }
+
+    const result = await request.query(`
+      SELECT
+        aee.ApoyoEducativoEstudianteId,
+        aee.ApoyoEducativoId,
+        aee.DatosInformeJson
+      FROM dbo.ApoyoEducativoEstudiante aee
+      INNER JOIN dbo.ApoyoEducativo ae
+        ON ae.ApoyoEducativoId = aee.ApoyoEducativoId
+       AND ae.Activo = 1
+      WHERE aee.ApoyoEducativoEstudianteId IN (${idPlaceholders.join(", ")})
+        AND aee.InformeDocx IS NOT NULL
+        AND ae.UsuarioId = @usuarioId
+        ${filtroInstitucion}
+    `);
+
+    const rows = (result.recordset || []).sort((left: any, right: any) =>
+      informeIds.indexOf(Number(left.ApoyoEducativoEstudianteId)) - informeIds.indexOf(Number(right.ApoyoEducativoEstudianteId))
+    );
+    if (rows.length !== informeIds.length) {
+      return res.status(404).json({ ok: false, message: "No se encontraron todos los informes seleccionados" });
+    }
+    let informes: any[];
+    try {
+      informes = rows.map((row: any) => JSON.parse(String(row.DatosInformeJson || "{}")));
+    } catch {
+      return badRequest(res, "Uno de los informes no tiene datos suficientes para crear el PDF");
+    }
+
+    const gotenbergUrl = (process.env.GOTENBERG_URL || "http://localhost:3000").replace(/\/+$/, "");
+    const form = new FormData();
+    for (let index = 0; index < informes.length; index += 1) {
+      const reportBuffer = await buildApoyoEducativoDocx(informes[index], { totalPagesForDocument: true });
+      const reportWithTemplate = await applyTemplateHeaderFooter(
+        reportBuffer,
+        rows[index]?.InformeDocx ? Buffer.from(rows[index].InformeDocx) : null,
+        { includeHeader: true, includePageNumberInTemplateHeader: true }
+      );
+      const fileNumber = String(index + 1).padStart(3, "0");
+      form.append(
+        "files",
+        new Blob([new Uint8Array(reportWithTemplate)], {
+          type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        }),
+        `${fileNumber}-apoyo-educativo.docx`
+      );
+    }
+    form.append("stages", JSON.stringify([{ op: "merge" }]));
+    form.append("locale", "es-CR");
+    form.append("skipEmptyPages", "true");
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 120_000);
+    let pdfResponse: Response;
+    try {
+      pdfResponse = await fetch(`${gotenbergUrl}/forms/libreoffice/convert`, {
+        method: "POST",
+        headers: { "Gotenberg-Output-Filename": "apoyos-educativos-lote.pdf" },
+        body: form,
+        signal: controller.signal
+      });
+    } catch (error: any) {
+      if (error?.name === "AbortError") {
+        return res.status(504).json({ ok: false, message: "La conversión a PDF tardó demasiado. Intentá descargar un lote más pequeño" });
+      }
+      console.error("No se pudo conectar con Gotenberg para convertir los informes:", error?.message || error);
+      const localSetupHint = process.env.NODE_ENV === "production" || process.env.RENDER
+        ? "Verificá la configuración de GOTENBERG_URL en el servidor"
+        : "Iniciá Docker Desktop y ejecutá en backend: docker compose -f compose.gotenberg.yml up -d";
+      return res.status(503).json({ ok: false, message: `El servicio de conversión a PDF no está disponible. ${localSetupHint}` });
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    const pdfBuffer = Buffer.from(await pdfResponse.arrayBuffer());
+    if (!pdfResponse.ok || !pdfResponse.headers.get("content-type")?.toLowerCase().includes("application/pdf") || !pdfBuffer.subarray(0, 5).equals(Buffer.from("%PDF-"))) {
+      console.error(`Gotenberg no pudo convertir los informes (HTTP ${pdfResponse.status})`);
+      return res.status(502).json({ ok: false, message: "No se pudo convertir el lote a PDF. Revisá la configuración del servicio de conversión" });
+    }
+
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="apoyos-educativos-lote-${Date.now()}.pdf"`);
+    return res.send(pdfBuffer);
+  } catch (error) {
+    console.error("Error preparando el PDF de informes educativos:", error);
+    return res.status(500).json({ ok: false, message: "No se pudo preparar el PDF de informes educativos" });
   }
 });
 

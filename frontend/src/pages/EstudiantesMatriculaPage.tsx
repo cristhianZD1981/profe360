@@ -1,5 +1,5 @@
 import { aceptaWhatsAppAlumno, esMayorParaWhatsApp, permisoEncargadosEnFicha } from "../utils/consentimientoWhatsApp";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/auth";
 import api from "../lib/http";
@@ -15,6 +15,26 @@ import "./EstudiantesMatriculaPage.css";
 type Catalogs = { years: RecordData[]; groups: RecordData[]; specialties: RecordData[]; types: RecordData[]; supports: RecordData[]; routes: RecordData[]; identificationTypes: RecordData[]; nationalities: RecordData[]; guardianTypes: RecordData[]; provinces: RecordData[]; cantons: RecordData[]; districts: RecordData[]; domain: string };
 const emptyCatalogs: Catalogs = { years: [], groups: [], specialties: [], types: [], supports: [], routes: [], identificationTypes: [], nationalities: [], guardianTypes: [], provinces: [], cantons: [], districts: [], domain: "" };
 type ConductaFaltaCatalog = { FaltaConductaId: number; TipoFalta: string; Falta: string; Articulo: string };
+const MIN_ENROLLMENT_TEXT_SCALE = 75;
+const MAX_ENROLLMENT_TEXT_SCALE = 160;
+const ENROLLMENT_TEXT_SCALE_STEP = 5;
+const DEFAULT_ENROLLMENT_TEXT_SCALE = 100;
+const ENROLLMENT_TEXT_SIZE_STORAGE_KEY = "profe360-estudiantes-matricula-text-size";
+function readEnrollmentTextScale(): number {
+  if (typeof window === "undefined") return DEFAULT_ENROLLMENT_TEXT_SCALE;
+  try {
+    const saved = window.localStorage.getItem(ENROLLMENT_TEXT_SIZE_STORAGE_KEY);
+    if (saved === "grande") return 110;
+    if (saved === "muy-grande") return 120;
+    const parsed = Number(saved);
+    if (!Number.isFinite(parsed)) return DEFAULT_ENROLLMENT_TEXT_SCALE;
+    const snapped = MIN_ENROLLMENT_TEXT_SCALE
+      + Math.round((parsed - MIN_ENROLLMENT_TEXT_SCALE) / ENROLLMENT_TEXT_SCALE_STEP) * ENROLLMENT_TEXT_SCALE_STEP;
+    return Math.min(MAX_ENROLLMENT_TEXT_SCALE, Math.max(MIN_ENROLLMENT_TEXT_SCALE, snapped));
+  } catch {
+    return DEFAULT_ENROLLMENT_TEXT_SCALE;
+  }
+}
 const errorText = (error: any) => error?.response?.data?.message || error?.message || "No se pudo completar la operación. Intentá nuevamente.";
 const fingerprint = (form: StudentForm, guardians: GuardianForm[]) => JSON.stringify(studentPayload(form, guardians));
 const isValidEmail = (value: unknown) => /^\S+@\S+\.\S+$/.test(asText(value).trim());
@@ -62,6 +82,7 @@ export default function EstudiantesMatriculaPage({ teacherView = false }: { teac
 function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boolean }) {
   const { user } = useAuth();
   const isSuperAdmin = user?.roles?.some(role => role.trim().toUpperCase() === "SUPER_ADMIN") ?? false;
+  const [textScale, setTextScale] = useState<number>(readEnrollmentTextScale);
   const [catalogs, setCatalogs] = useState<Catalogs>(emptyCatalogs);
   const [catalogError, setCatalogError] = useState("");
   const [catalogLoading, setCatalogLoading] = useState(true);
@@ -117,6 +138,14 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
   const conductFormRef = useRef<HTMLFormElement>(null);
   const feedbackRef = useRef<HTMLDivElement>(null);
   const photoRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(ENROLLMENT_TEXT_SIZE_STORAGE_KEY, String(textScale));
+    } catch {
+      // La preferencia de visualización es opcional si el navegador bloquea el almacenamiento local.
+    }
+  }, [textScale]);
 
   useEffect(() => {
     if (!conductOpen) return;
@@ -731,7 +760,15 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
   const textInput = (key: keyof StudentForm, label: string, type = "text", required = false) => <Field label={label}><input type={type} required={required} value={asText(form[key])} onChange={e => changeStudent(key, e.target.value)} /></Field>;
   const enrollmentInput = (key: keyof EnrollmentForm, label: string, type = "text") => <Field label={label}><input type={type} value={asText(enrollment[key])} readOnly={key === "fechaMatricula"} onChange={e => changeEnrollment(key, e.target.value)} /></Field>;
 
-  return <div className={`em-page ${teacherView ? "em-teacher-view" : ""}`}>
+  return <div className={`em-page ${teacherView ? "em-teacher-view" : ""}`} style={{ "--em-preferred-font-scale": textScale / 100 } as CSSProperties}>
+    <div className="em-font-tools" role="group" aria-label="Tamaño de letra de esta pantalla" title="El tamaño se guarda en este navegador. Al minimizar la barra lateral, el contenido aumenta automáticamente.">
+      <span>Tamaño de letra</span>
+      <div className="em-font-tools-options">
+        <button type="button" aria-label="Reducir letra" title={`Reducir letra en ${ENROLLMENT_TEXT_SCALE_STEP}%`} disabled={textScale <= MIN_ENROLLMENT_TEXT_SCALE} onClick={() => setTextScale(value => Math.max(MIN_ENROLLMENT_TEXT_SCALE, value - ENROLLMENT_TEXT_SCALE_STEP))}>A−</button>
+        <button type="button" className="em-font-scale-reset" aria-label="Restablecer letra al 100%" title="Restablecer tamaño al 100%" onClick={() => setTextScale(DEFAULT_ENROLLMENT_TEXT_SCALE)}>{textScale}%</button>
+        <button type="button" aria-label="Aumentar letra" title={`Aumentar letra en ${ENROLLMENT_TEXT_SCALE_STEP}%`} disabled={textScale >= MAX_ENROLLMENT_TEXT_SCALE} onClick={() => setTextScale(value => Math.min(MAX_ENROLLMENT_TEXT_SCALE, value + ENROLLMENT_TEXT_SCALE_STEP))}>A+</button>
+      </div>
+    </div>
     {isSuperAdmin && <nav className="em-shortcuts" aria-label="Herramientas existentes"><Link to="/estudiantes" target="_blank" rel="noopener noreferrer">Estudiantes · listados e importación ↗</Link><Link to="/matricula" target="_blank" rel="noopener noreferrer">Matrícula · listados e importación ↗</Link><Link to="/administrativo" target="_blank" rel="noopener noreferrer">Catálogos institucionales ↗</Link><button onClick={() => void loadCatalogs()} disabled={catalogLoading || !!busy}>Actualizar catálogos</button></nav>}
     {catalogError && <div className="em-notice em-error" role="alert">No se pudieron cargar los catálogos: {catalogError} <button onClick={() => void loadCatalogs()} disabled={catalogLoading}>Reintentar</button></div>}
     <section className="em-panel em-search"><div className="em-section-title"><span className="em-step">01</span><div><h2>{teacherView ? "Buscar estudiante" : "Buscar o registrar estudiante"}</h2><p>Consultá primero para recuperar el expediente existente.</p></div></div>

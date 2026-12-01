@@ -103,6 +103,9 @@ export type ApoyoEducativoInformeItem = {
   ApoyoEducativoEstudianteId: number;
   EstudianteId: number;
   GrupoId: number;
+  AnioLectivo?: string | null;
+  GradoNombre?: string | null;
+  PeriodoLectivo?: string | null;
   PeriodoId?: number | null;
   PeriodoNombre?: string | null;
   InformeNombre?: string | null;

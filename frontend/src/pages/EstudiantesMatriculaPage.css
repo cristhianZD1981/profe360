@@ -1020,3 +1020,56 @@
 @media(prefers-reduced-motion:reduce) {
   .em-page .em-conduct-panel { scroll-behavior:auto; }
 }
+
+/* Escala exclusiva de Estudiante + Matrícula, con ajuste automático al contraer el menú. */
+.em-page {
+  --em-sidebar-font-increase: 0;
+  --em-effective-font-scale: clamp(0.75, calc(var(--em-preferred-font-scale, 1) + var(--em-sidebar-font-increase)), 1.6);
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  zoom: var(--em-effective-font-scale);
+}
+.content:has(.em-page) { padding: 12px; }
+.em-page .em-font-tools {
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:8px;
+  min-height:30px;
+  color:#17324d;
+}
+.em-page .em-font-tools > span { font-size:11px; font-weight:650; }
+.em-page .em-font-tools-options {
+  display:inline-flex;
+  align-items:center;
+  gap:3px;
+  padding:3px;
+  border:1px solid #aebfca;
+  border-radius:9px;
+  background:#e8eff4;
+}
+.em-page .em-font-tools button {
+  min-width:34px;
+  min-height:29px;
+  padding:4px 8px;
+  border-radius:6px;
+  box-shadow:none;
+  font-size:13px;
+  font-weight:750;
+}
+.em-page .em-font-tools button.em-font-scale-reset { min-width:54px; font-size:11px; }
+.em-page .em-font-tools button[aria-pressed="true"] {
+  border-color:#73d2c0;
+  background:#d8f4ec;
+  color:#075c50;
+}
+@media(min-width:981px) {
+  .shell.sidebar-collapsed .em-page { --em-sidebar-font-increase: 0.08; }
+}
+@media(max-width:700px) {
+  .content:has(.em-page) { padding:8px; }
+}
+@media(max-width:560px) {
+  .em-page .em-font-tools { justify-content:flex-end; gap:6px; }
+}

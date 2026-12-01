@@ -624,7 +624,16 @@ export default function GestionProfePage() {
   const [apoyoEducativoCatalogo, setApoyoEducativoCatalogo] = useState<ApoyoEducativoCatalogoItem[]>([]);
   const [apoyoEducativoInformes, setApoyoEducativoInformes] = useState<ApoyoEducativoInformeItem[]>([]);
   const [apoyoEducativoInformesUltimaGeneracion, setApoyoEducativoInformesUltimaGeneracion] = useState<ApoyoEducativoInformeItem[]>([]);
+  const [apoyoEducativoInformesAgrupables, setApoyoEducativoInformesAgrupables] = useState<ApoyoEducativoInformeItem[]>([]);
+  const [apoyoEducativoAgrupacionOpen, setApoyoEducativoAgrupacionOpen] = useState(false);
+  const [loadingApoyoEducativoInformesAgrupables, setLoadingApoyoEducativoInformesAgrupables] = useState(false);
+  const [apoyoEducativoAnioAgrupacion, setApoyoEducativoAnioAgrupacion] = useState("");
+  const [apoyoEducativoPeriodoAgrupacion, setApoyoEducativoPeriodoAgrupacion] = useState("");
+  const [apoyoEducativoGradoAgrupacion, setApoyoEducativoGradoAgrupacion] = useState("");
+  const [apoyoEducativoSeccionesAgrupacion, setApoyoEducativoSeccionesAgrupacion] = useState<string[] | null>(null);
+  const [apoyoEducativoInformeIdsAgrupacion, setApoyoEducativoInformeIdsAgrupacion] = useState<string[]>([]);
   const [downloadingApoyoEducativoLote, setDownloadingApoyoEducativoLote] = useState(false);
+  const [apoyoEducativoLoteDownloadPercent, setApoyoEducativoLoteDownloadPercent] = useState<number | null>(null);
   const [apoyoEducativoPlantilla, setApoyoEducativoPlantilla] = useState<File | null>(null);
   const [apoyoEducativoResumenSearch, setApoyoEducativoResumenSearch] = useState("");
   const [apoyoEducativoResumenGrupoId, setApoyoEducativoResumenGrupoId] = useState("");
@@ -941,6 +950,90 @@ export default function GestionProfePage() {
     }
     return map;
   }, [apoyoEducativoInformes]);
+
+  const apoyoEducativoAniosAgrupacion = useMemo(() => {
+    const values = Array.from(new Set(apoyoEducativoInformesAgrupables.map((item) => String(item.AnioLectivo || "Sin año lectivo").trim())));
+    return values.sort((a, b) => {
+      const anioA = Number(a.match(/\d{4}/)?.[0] || 0);
+      const anioB = Number(b.match(/\d{4}/)?.[0] || 0);
+      return anioB - anioA || b.localeCompare(a, "es", { numeric: true });
+    });
+  }, [apoyoEducativoInformesAgrupables]);
+
+  const apoyoEducativoPeriodosAgrupacion = useMemo(() => {
+    return Array.from(new Set(apoyoEducativoInformesAgrupables
+      .filter((item) => String(item.AnioLectivo || "Sin año lectivo") === apoyoEducativoAnioAgrupacion)
+      .map((item) => String(item.PeriodoNombre || "Sin período").trim())))
+      .sort((a, b) => a.localeCompare(b, "es", { numeric: true }));
+  }, [apoyoEducativoInformesAgrupables, apoyoEducativoAnioAgrupacion]);
+
+  const apoyoEducativoGradosAgrupacion = useMemo(() => {
+    return Array.from(new Set(apoyoEducativoInformesAgrupables
+      .filter((item) => String(item.AnioLectivo || "Sin año lectivo") === apoyoEducativoAnioAgrupacion)
+      .filter((item) => !apoyoEducativoPeriodoAgrupacion || String(item.PeriodoNombre || "Sin período") === apoyoEducativoPeriodoAgrupacion)
+      .map((item) => String(item.GradoNombre || "Sin grupo").trim())))
+      .sort((a, b) => a.localeCompare(b, "es", { numeric: true }));
+  }, [apoyoEducativoInformesAgrupables, apoyoEducativoAnioAgrupacion, apoyoEducativoPeriodoAgrupacion]);
+
+  const apoyoEducativoSeccionesDisponiblesAgrupacion = useMemo(() => {
+    const porGrupo = new Map<string, string>();
+    for (const item of apoyoEducativoInformesAgrupables) {
+      if (String(item.AnioLectivo || "Sin año lectivo") !== apoyoEducativoAnioAgrupacion) continue;
+      if (apoyoEducativoPeriodoAgrupacion && String(item.PeriodoNombre || "Sin período") !== apoyoEducativoPeriodoAgrupacion) continue;
+      if (apoyoEducativoGradoAgrupacion && String(item.GradoNombre || "Sin grupo") !== apoyoEducativoGradoAgrupacion) continue;
+      const groupId = String(item.GrupoId || "");
+      const section = String(item.Seccion || "").trim();
+      if (groupId && section) porGrupo.set(groupId, section);
+    }
+    return Array.from(porGrupo.entries())
+      .map(([grupoId, seccion]) => ({ grupoId, seccion }))
+      .sort((a, b) => a.seccion.localeCompare(b.seccion, "es", { numeric: true }));
+  }, [apoyoEducativoInformesAgrupables, apoyoEducativoAnioAgrupacion, apoyoEducativoPeriodoAgrupacion, apoyoEducativoGradoAgrupacion]);
+
+  const apoyoEducativoInformesFiltradosAgrupacion = useMemo(() => {
+    const seccionesSeleccionadas = apoyoEducativoSeccionesAgrupacion === null
+      ? null
+      : new Set(apoyoEducativoSeccionesAgrupacion);
+    const informesCoincidentes = apoyoEducativoInformesAgrupables.filter((item) => {
+      if (String(item.AnioLectivo || "Sin año lectivo") !== apoyoEducativoAnioAgrupacion) return false;
+      if (apoyoEducativoPeriodoAgrupacion && String(item.PeriodoNombre || "Sin período") !== apoyoEducativoPeriodoAgrupacion) return false;
+      if (apoyoEducativoGradoAgrupacion && String(item.GradoNombre || "Sin grupo") !== apoyoEducativoGradoAgrupacion) return false;
+      if (seccionesSeleccionadas && !seccionesSeleccionadas.has(String(item.GrupoId || ""))) return false;
+      return true;
+    });
+    const informeMasRecientePorEstudiante = new Map<string, ApoyoEducativoInformeItem>();
+    for (const informe of informesCoincidentes) {
+      const estudianteKey = String(informe.EstudianteId || `informe-${informe.ApoyoEducativoEstudianteId}`);
+      const actual = informeMasRecientePorEstudiante.get(estudianteKey);
+      const fechaInforme = Date.parse(String(informe.InformeGeneradoAt || "")) || 0;
+      const fechaActual = Date.parse(String(actual?.InformeGeneradoAt || "")) || 0;
+      if (
+        !actual
+        || fechaInforme > fechaActual
+        || (fechaInforme === fechaActual && Number(informe.ApoyoEducativoEstudianteId) > Number(actual.ApoyoEducativoEstudianteId))
+      ) {
+        informeMasRecientePorEstudiante.set(estudianteKey, informe);
+      }
+    }
+    return Array.from(informeMasRecientePorEstudiante.values()).sort((a, b) => {
+      const seccion = String(a.Seccion || "").localeCompare(String(b.Seccion || ""), "es", { numeric: true });
+      if (seccion !== 0) return seccion;
+      return String(a.EstudianteNombre || "").localeCompare(String(b.EstudianteNombre || ""), "es");
+    });
+  }, [apoyoEducativoInformesAgrupables, apoyoEducativoAnioAgrupacion, apoyoEducativoPeriodoAgrupacion, apoyoEducativoGradoAgrupacion, apoyoEducativoSeccionesAgrupacion]);
+
+  const apoyoEducativoInformeIdsVisiblesAgrupacion = useMemo(
+    () => apoyoEducativoInformesFiltradosAgrupacion.map((item) => String(item.ApoyoEducativoEstudianteId)),
+    [apoyoEducativoInformesFiltradosAgrupacion]
+  );
+
+  const apoyoEducativoInformeIdsVisiblesSeleccionados = useMemo(() => {
+    const selected = new Set(apoyoEducativoInformeIdsAgrupacion);
+    return apoyoEducativoInformeIdsVisiblesAgrupacion.filter((id) => selected.has(id));
+  }, [apoyoEducativoInformeIdsAgrupacion, apoyoEducativoInformeIdsVisiblesAgrupacion]);
+
+  const apoyoEducativoTodasVisiblesSeleccionadas = apoyoEducativoInformeIdsVisiblesAgrupacion.length > 0
+    && apoyoEducativoInformeIdsVisiblesSeleccionados.length === apoyoEducativoInformeIdsVisiblesAgrupacion.length;
 
   const actividadesPorComponente = useMemo(() => {
     const map = new Map<number, Actividad[]>();
@@ -4316,6 +4409,36 @@ function registrarPrimeraSeleccionAsistencia(estudianteId: number) {
     }
   }
 
+  async function loadApoyoEducativoInformesAgrupables() {
+    setLoadingApoyoEducativoInformesAgrupables(true);
+    setErrorMessage("");
+    try {
+      const response = await api.get("/gestion-profe/apoyos-educativos/informes/agrupables", {
+        params: { _: Date.now() },
+        headers: { "Cache-Control": "no-cache" }
+      });
+      const data = response.data?.data || response.data || [];
+      const informes = Array.isArray(data) ? data.filter((item) => Number(item?.ApoyoEducativoEstudianteId) > 0) : [];
+      setApoyoEducativoInformesAgrupables(informes);
+      const anios = Array.from(new Set(informes.map((item: ApoyoEducativoInformeItem) => String(item.AnioLectivo || "Sin año lectivo").trim())));
+      anios.sort((a: string, b: string) => {
+        const anioA = Number(a.match(/\d{4}/)?.[0] || 0);
+        const anioB = Number(b.match(/\d{4}/)?.[0] || 0);
+        return anioB - anioA || b.localeCompare(a, "es", { numeric: true });
+      });
+      setApoyoEducativoAnioAgrupacion((actual) => anios.includes(actual) ? actual : (anios[0] || ""));
+      setApoyoEducativoPeriodoAgrupacion("");
+      setApoyoEducativoGradoAgrupacion("");
+      setApoyoEducativoSeccionesAgrupacion(null);
+      setApoyoEducativoInformeIdsAgrupacion([]);
+    } catch (error: any) {
+      console.error("Error cargando informes educativos para agrupar:", error);
+      setErrorMessage(error?.response?.data?.message || "No se pudieron cargar los informes educativos generados");
+    } finally {
+      setLoadingApoyoEducativoInformesAgrupables(false);
+    }
+  }
+
   async function openApoyoEducativoPanel() {
     setApoyoEducativoVisible(true);
     if (!apoyoEducativoSecciones.length && !loadingApoyoEducativo) {
@@ -4461,32 +4584,50 @@ function registrarPrimeraSeleccionAsistencia(estudianteId: number) {
     }
   }
 
-  async function handleDescargarLoteApoyoEducativo() {
-    const informeIds = apoyoEducativoInformesUltimaGeneracion
-      .map((item) => Number(item.ApoyoEducativoEstudianteId))
+  async function handleDescargarLoteApoyoEducativo(informeIdsSolicitados?: number[]) {
+    const informeIds = (Array.isArray(informeIdsSolicitados)
+      ? informeIdsSolicitados
+      : apoyoEducativoInformesUltimaGeneracion.map((item) => Number(item.ApoyoEducativoEstudianteId)))
+      .map((id) => Number(id))
       .filter((id) => Number.isFinite(id) && id > 0);
     if (!informeIds.length) return;
 
     setDownloadingApoyoEducativoLote(true);
+    setApoyoEducativoLoteDownloadPercent(null);
     setErrorMessage("");
     try {
-      const response = await api.post("/gestion-profe/apoyos-educativos/informes/lote/word", { informeIds }, {
+      const response = await api.post("/gestion-profe/apoyos-educativos/informes/lote/pdf", { informeIds }, {
         params: { _: Date.now() },
-        responseType: "blob"
+        responseType: "blob",
+        onDownloadProgress: (event) => {
+          if (event.total && event.total > 0) {
+            setApoyoEducativoLoteDownloadPercent(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+          }
+        }
       });
       const url = URL.createObjectURL(response.data);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = "apoyos-educativos-lote.docx";
+      anchor.download = "apoyos-educativos-lote.pdf";
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 2000);
     } catch (error: any) {
       console.error("Error descargando el lote de informes educativos:", error);
-      setErrorMessage(error?.response?.data?.message || "No se pudo preparar el lote para imprimir");
+      let message = error?.response?.data?.message || "No se pudo preparar el lote para imprimir";
+      if (error?.response?.data instanceof Blob) {
+        try {
+          const body = JSON.parse(await error.response.data.text());
+          message = body?.message || message;
+        } catch {
+          // Mantiene el mensaje general si la respuesta no contiene JSON.
+        }
+      }
+      setErrorMessage(message);
     } finally {
       setDownloadingApoyoEducativoLote(false);
+      setApoyoEducativoLoteDownloadPercent(null);
     }
   }
 
@@ -9395,6 +9536,220 @@ function registrarPrimeraSeleccionAsistencia(estudianteId: number) {
             </div>
           )}
 
+          <div style={{ marginTop: "16px", padding: "14px", borderRadius: "14px", border: "1px solid rgba(45, 212, 191, 0.5)", background: "rgba(20, 184, 166, 0.08)", color: "#e5eefb", display: "grid", gap: "12px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", flexWrap: "wrap", alignItems: "center" }}>
+              <div>
+                <strong style={{ color: "#5eead4", fontSize: "16px" }}>Agrupar informes ya generados</strong>
+                <div style={{ color: "#cbd5e1", fontSize: "13px" }}>Filtrá por año lectivo, período, grupo y secciones para descargar un solo PDF.</div>
+              </div>
+              <button
+                type="button"
+                style={secondaryButtonStyle}
+                onClick={() => {
+                  const abrir = !apoyoEducativoAgrupacionOpen;
+                  setApoyoEducativoAgrupacionOpen(abrir);
+                  if (abrir) void loadApoyoEducativoInformesAgrupables();
+                }}
+              >
+                {apoyoEducativoAgrupacionOpen ? "Cerrar agrupación" : "Buscar informes generados"}
+              </button>
+            </div>
+
+            {apoyoEducativoAgrupacionOpen && (
+              loadingApoyoEducativoInformesAgrupables ? (
+                <div style={{ padding: "12px", borderRadius: "10px", background: "rgba(15, 34, 51, 0.7)", color: "#e5eefb" }}>
+                  Cargando informes generados...
+                </div>
+              ) : !apoyoEducativoInformesAgrupables.length ? (
+                <div style={{ padding: "12px", borderRadius: "10px", background: "#fff7ed", border: "1px solid #fdba74", color: "#9a3412", fontWeight: 700 }}>
+                  No hay informes generados disponibles para agrupar.
+                </div>
+              ) : (
+                <div style={{ display: "grid", gap: "12px" }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "10px" }}>
+                    <label style={{ display: "grid", gap: "5px", color: "#f8fafc", fontWeight: 700 }}>
+                      Año lectivo
+                      <select
+                        value={apoyoEducativoAnioAgrupacion}
+                        onChange={(event) => {
+                          setApoyoEducativoAnioAgrupacion(event.target.value);
+                          setApoyoEducativoPeriodoAgrupacion("");
+                          setApoyoEducativoGradoAgrupacion("");
+                          setApoyoEducativoSeccionesAgrupacion(null);
+                          setApoyoEducativoInformeIdsAgrupacion([]);
+                        }}
+                        style={{ width: "100%" }}
+                      >
+                        {apoyoEducativoAniosAgrupacion.map((anio) => <option key={anio} value={anio}>{anio}</option>)}
+                      </select>
+                    </label>
+                    <label style={{ display: "grid", gap: "5px", color: "#f8fafc", fontWeight: 700 }}>
+                      Período
+                      <select
+                        value={apoyoEducativoPeriodoAgrupacion}
+                        onChange={(event) => {
+                          setApoyoEducativoPeriodoAgrupacion(event.target.value);
+                          setApoyoEducativoGradoAgrupacion("");
+                          setApoyoEducativoSeccionesAgrupacion(null);
+                          setApoyoEducativoInformeIdsAgrupacion([]);
+                        }}
+                        style={{ width: "100%" }}
+                      >
+                        <option value="">Todos los períodos</option>
+                        {apoyoEducativoPeriodosAgrupacion.map((periodo) => <option key={periodo} value={periodo}>{periodo}</option>)}
+                      </select>
+                    </label>
+                    <label style={{ display: "grid", gap: "5px", color: "#f8fafc", fontWeight: 700 }}>
+                      Grupo / grado
+                      <select
+                        value={apoyoEducativoGradoAgrupacion}
+                        onChange={(event) => {
+                          setApoyoEducativoGradoAgrupacion(event.target.value);
+                          setApoyoEducativoSeccionesAgrupacion(null);
+                          setApoyoEducativoInformeIdsAgrupacion([]);
+                        }}
+                        style={{ width: "100%" }}
+                      >
+                        <option value="">Todos los grupos</option>
+                        {apoyoEducativoGradosAgrupacion.map((grado) => <option key={grado} value={grado}>{grado}</option>)}
+                      </select>
+                    </label>
+                  </div>
+
+                  <div style={{ display: "grid", gap: "7px", padding: "10px 12px", borderRadius: "10px", background: "rgba(15, 34, 51, 0.55)", border: "1px solid rgba(148, 163, 184, 0.25)" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                      <strong>Secciones</strong>
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: "7px", cursor: "pointer" }}>
+                        <input
+                          type="checkbox"
+                          checked={apoyoEducativoSeccionesAgrupacion === null || (apoyoEducativoSeccionesDisponiblesAgrupacion.length > 0 && apoyoEducativoSeccionesAgrupacion.length === apoyoEducativoSeccionesDisponiblesAgrupacion.length)}
+                          onChange={(event) => {
+                            setApoyoEducativoSeccionesAgrupacion(event.target.checked ? null : []);
+                            setApoyoEducativoInformeIdsAgrupacion([]);
+                          }}
+                        />
+                        Todas las secciones
+                      </label>
+                    </div>
+                    {!apoyoEducativoSeccionesDisponiblesAgrupacion.length ? (
+                      <span style={{ color: "#cbd5e1", fontSize: "13px" }}>No hay secciones para los filtros seleccionados.</span>
+                    ) : (
+                      <div style={{ display: "flex", flexWrap: "nowrap", gap: "7px", minWidth: 0, overflowX: "auto", overflowY: "hidden", paddingBottom: "5px" }}>
+                        {apoyoEducativoSeccionesDisponiblesAgrupacion.map((item) => {
+                          const checked = apoyoEducativoSeccionesAgrupacion === null || apoyoEducativoSeccionesAgrupacion.includes(item.grupoId);
+                          return (
+                            <label key={item.grupoId} style={{ display: "inline-flex", flex: "0 0 auto", alignItems: "center", gap: "6px", padding: "6px 9px", borderRadius: "8px", border: "1px solid rgba(148, 163, 184, 0.35)", background: checked ? "rgba(20, 184, 166, 0.18)" : "rgba(15, 23, 42, 0.28)", cursor: "pointer", whiteSpace: "nowrap" }}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(event) => {
+                                  const todas = apoyoEducativoSeccionesDisponiblesAgrupacion.map((section) => section.grupoId);
+                                  const actuales = apoyoEducativoSeccionesAgrupacion === null ? todas : apoyoEducativoSeccionesAgrupacion;
+                                  const siguiente = event.target.checked
+                                    ? Array.from(new Set([...actuales, item.grupoId]))
+                                    : actuales.filter((grupoId) => grupoId !== item.grupoId);
+                                  setApoyoEducativoSeccionesAgrupacion(siguiente);
+                                  setApoyoEducativoInformeIdsAgrupacion([]);
+                                }}
+                              />
+                              {item.seccion}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
+                    <div style={{ display: "grid", gap: "2px" }}>
+                      <strong>{apoyoEducativoInformesFiltradosAgrupacion.length} informe(s) encontrados</strong>
+                      <span style={{ color: "#cbd5e1", fontSize: "13px" }}>{apoyoEducativoInformeIdsVisiblesSeleccionados.length} alumno(s) seleccionado(s); se usa el informe más reciente de cada uno. Máximo 100 por PDF.</span>
+                    </div>
+                    <label style={{ display: "inline-flex", alignItems: "center", gap: "7px", cursor: "pointer", fontWeight: 700 }}>
+                      <input
+                        type="checkbox"
+                        checked={apoyoEducativoTodasVisiblesSeleccionadas}
+                        disabled={!apoyoEducativoInformeIdsVisiblesAgrupacion.length || apoyoEducativoInformeIdsVisiblesAgrupacion.length > 100}
+                        onChange={(event) => {
+                          const visibles = new Set(apoyoEducativoInformeIdsVisiblesAgrupacion);
+                          setApoyoEducativoInformeIdsAgrupacion((prev) => event.target.checked
+                            ? Array.from(new Set([...prev, ...visibles])).slice(0, 100)
+                            : prev.filter((id) => !visibles.has(id)));
+                        }}
+                      />
+                      Seleccionar todos los resultados
+                    </label>
+                  </div>
+
+                  {!apoyoEducativoInformesFiltradosAgrupacion.length ? (
+                    <div style={{ padding: "12px", borderRadius: "10px", background: "rgba(15, 34, 51, 0.55)", color: "#cbd5e1" }}>
+                      No hay informes para los filtros seleccionados.
+                    </div>
+                  ) : (
+                    <div style={{ display: "grid", gap: "6px", maxHeight: "340px", overflowY: "auto", paddingRight: "4px" }}>
+                      {apoyoEducativoInformesFiltradosAgrupacion.map((informe) => {
+                        const id = String(informe.ApoyoEducativoEstudianteId);
+                        const checked = apoyoEducativoInformeIdsAgrupacion.includes(id);
+                        const disabled = !checked && apoyoEducativoInformeIdsAgrupacion.length >= 100;
+                        return (
+                          <label key={id} style={{ display: "grid", gridTemplateColumns: "24px minmax(0, 1fr) auto", alignItems: "center", gap: "9px", padding: "9px 10px", borderRadius: "9px", border: "1px solid rgba(148, 163, 184, 0.25)", background: checked ? "rgba(20, 184, 166, 0.16)" : "rgba(15, 23, 42, 0.28)", color: "#f8fafc", opacity: disabled ? 0.55 : 1, cursor: disabled ? "not-allowed" : "pointer" }}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={disabled}
+                              onChange={(event) => setApoyoEducativoInformeIdsAgrupacion((prev) => event.target.checked
+                                ? Array.from(new Set([...prev, id])).slice(0, 100)
+                                : prev.filter((selectedId) => selectedId !== id))}
+                            />
+                            <span style={{ display: "grid", gap: "2px" }}>
+                              <strong>{informe.EstudianteNombre || `Estudiante ${informe.EstudianteId}`}</strong>
+                              <span style={{ color: "#cbd5e1", fontSize: "12px" }}>
+                                {informe.GradoNombre || "Sin grupo"} · {informe.Seccion || "Sin sección"} · {informe.PeriodoNombre || "Sin período"}
+                              </span>
+                            </span>
+                            <span style={{ color: "#cbd5e1", fontSize: "12px", whiteSpace: "nowrap" }}>
+                              {informe.InformeGeneradoAt ? new Date(informe.InformeGeneradoAt).toLocaleDateString("es-CR") : ""}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      style={secondaryButtonStyle}
+                      onClick={() => void loadApoyoEducativoInformesAgrupables()}
+                      disabled={loadingApoyoEducativoInformesAgrupables || downloadingApoyoEducativoLote}
+                    >
+                      Actualizar informes
+                    </button>
+                    <button
+                      type="button"
+                      style={secondaryButtonStyle}
+                      onClick={() => void handleDescargarLoteApoyoEducativo(apoyoEducativoInformeIdsVisiblesSeleccionados.map(Number))}
+                      disabled={downloadingApoyoEducativoLote || !apoyoEducativoInformeIdsVisiblesSeleccionados.length || apoyoEducativoInformeIdsVisiblesSeleccionados.length > 100}
+                    >
+                      {downloadingApoyoEducativoLote ? "Preparando PDF..." : "Descargar selección en PDF"}
+                    </button>
+                  </div>
+                  {downloadingApoyoEducativoLote && (
+                    <div role="status" aria-live="polite" style={{ display: "grid", gap: "6px", padding: "10px 12px", borderRadius: "10px", border: "1px solid rgba(45, 212, 191, 0.45)", background: "rgba(15, 34, 51, 0.7)" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: "8px", color: "#e5eefb", fontSize: "13px", fontWeight: 700 }}>
+                        <span>{apoyoEducativoLoteDownloadPercent === null ? "Generando y convirtiendo los informes..." : "Descargando el PDF..."}</span>
+                        {apoyoEducativoLoteDownloadPercent !== null && <span>{apoyoEducativoLoteDownloadPercent}%</span>}
+                      </div>
+                      <div className="apoyo-educativo-lote-progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={apoyoEducativoLoteDownloadPercent ?? undefined}>
+                        <span className={`apoyo-educativo-lote-progress-fill${apoyoEducativoLoteDownloadPercent === null ? " is-indeterminate" : ""}`} style={apoyoEducativoLoteDownloadPercent === null ? undefined : { width: `${apoyoEducativoLoteDownloadPercent}%` }} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            )}
+          </div>
+
           {apoyoEducativoInformesUltimaGeneracion.length > 0 && (
             <div style={{ marginTop: "16px", padding: "14px", borderRadius: "14px", border: "1px solid rgba(45, 212, 191, 0.5)", background: "rgba(20, 184, 166, 0.10)", color: "#e5eefb", display: "grid", gap: "10px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", flexWrap: "wrap", alignItems: "center" }}>
@@ -9403,9 +9758,30 @@ function registrarPrimeraSeleccionAsistencia(estudianteId: number) {
                   <div style={{ color: "#cbd5e1", fontSize: "13px" }}>Cada estudiante conserva su informe individual; también podés descargar todos juntos para imprimirlos en una sola operación.</div>
                 </div>
                 <button type="button" style={secondaryButtonStyle} onClick={() => void handleDescargarLoteApoyoEducativo()} disabled={downloadingApoyoEducativoLote}>
-                  {downloadingApoyoEducativoLote ? "Preparando lote..." : "Descargar lote para imprimir"}
+                  {downloadingApoyoEducativoLote ? "Preparando PDF..." : "Descargar informes en PDF"}
                 </button>
               </div>
+              {downloadingApoyoEducativoLote && (
+                <div role="status" aria-live="polite" style={{ display: "grid", gap: "6px", padding: "10px 12px", borderRadius: "10px", border: "1px solid rgba(45, 212, 191, 0.45)", background: "rgba(15, 34, 51, 0.7)" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: "8px", color: "#e5eefb", fontSize: "13px", fontWeight: 700 }}>
+                    <span>{apoyoEducativoLoteDownloadPercent === null ? "Generando y convirtiendo los informes..." : "Descargando el PDF..."}</span>
+                    {apoyoEducativoLoteDownloadPercent !== null && <span>{apoyoEducativoLoteDownloadPercent}%</span>}
+                  </div>
+                  <div
+                    className="apoyo-educativo-lote-progress-track"
+                    role="progressbar"
+                    aria-label={apoyoEducativoLoteDownloadPercent === null ? "Preparando el PDF" : `Descargando el PDF: ${apoyoEducativoLoteDownloadPercent}%`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={apoyoEducativoLoteDownloadPercent ?? undefined}
+                  >
+                    <span
+                      className={`apoyo-educativo-lote-progress-fill${apoyoEducativoLoteDownloadPercent === null ? " is-indeterminate" : ""}`}
+                      style={apoyoEducativoLoteDownloadPercent === null ? undefined : { width: `${apoyoEducativoLoteDownloadPercent}%` }}
+                    />
+                  </div>
+                </div>
+              )}
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "8px" }}>
                 {apoyoEducativoInformesUltimaGeneracion.map((informe) => (
                   <div key={`apoyo-generado-${informe.ApoyoEducativoEstudianteId}`} style={{ padding: "8px 10px", borderRadius: "10px", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(148, 163, 184, 0.22)" }}>
