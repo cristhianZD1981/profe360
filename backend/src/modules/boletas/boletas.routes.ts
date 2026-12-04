@@ -846,8 +846,10 @@ function buildBoletaHtml(params: {
   ].join("");
   const becaTransporteHtml = estudiante?.BecaTransporte ? `
     <section class="page transport-scholarship-page" aria-label="Formulario de solicitud de transporte estudiantil">
-      <img class="transport-form-background" src="${FORMULARIO_TRANSPORTE_2027_DATA_URI}" alt="Formulario TE-01-2027: solicitud de beneficio de transporte estudiantil" />
-      <div class="transport-form-overlays">${formularioTransporteContenido}</div>
+      <div class="transport-form-sheet">
+        <img class="transport-form-background" src="${FORMULARIO_TRANSPORTE_2027_DATA_URI}" alt="Formulario TE-01-2027: solicitud de beneficio de transporte estudiantil" />
+        <div class="transport-form-overlays">${formularioTransporteContenido}</div>
+      </div>
     </section>` : "";
 
   return `
@@ -1116,6 +1118,7 @@ function buildBoletaHtml(params: {
       padding: 0;
       overflow: hidden;
     }
+    .transport-form-sheet { position: relative; width: 100%; height: 100%; }
     .transport-form-background, .transport-form-overlays {
       position: absolute;
       inset: 0;
@@ -1157,8 +1160,8 @@ function buildBoletaHtml(params: {
       body > .matricula-page .top-header { display: flex; align-items: center; width: 100%; min-height: 0; padding: 0 0 2px; }
       body > .matricula-page .top-left { display: flex; flex: 1 1 auto; width: auto; min-width: 0; min-height: 0; overflow: hidden; }
       body > .matricula-page .top-left img { display: block; width: 100%; height: auto; max-height: none; object-fit: contain; }
-      body > .matricula-page .top-right { position: static; display: flex !important; visibility: visible; flex: 0 0 116px; align-items: center; justify-content: center; width: 116px; min-height: 0; padding-left: 4px; }
-      body > .matricula-page .top-right img { display: block !important; visibility: visible; width: 104px; height: 96px; object-fit: contain; }
+      body > .matricula-page .top-right { position: static; display: flex !important; visibility: visible; flex: 0 0 155px; align-items: center; justify-content: center; width: 155px; min-height: 0; padding-left: 4px; }
+      body > .matricula-page .top-right img { display: block !important; visibility: visible; width: 145px; height: 110px; object-fit: contain; }
       body > .matricula-page .titulo { font-size: 18px; margin: 6px 0; padding: 3px 0; }
       body > .matricula-page .box { margin-bottom: 6px; padding: 3px; }
       body > .matricula-page .box-title { font-size: 11px; padding: 2px 5px; margin-bottom: 3px; }
@@ -1179,29 +1182,32 @@ function buildBoletaHtml(params: {
       }
       body > .authorization-page, body > .transport-scholarship-page { break-before:page; page-break-before:always; }
       body > .authorization-page:first-child { break-before:auto; page-break-before:auto; }
-      .authorization-page {
-        height:10.6in; padding:0.2in 0.3in; overflow:hidden;
-        display:flex; flex-direction:column; justify-content:space-between; gap:0.045in;
-        font-size:11pt; line-height:1.24;
+      body > .authorization-page {
+        width:7.5in; max-width:100%; height:10.25in; margin:0 auto;
+        padding:0.22in 0.25in; overflow:hidden;
+        display:flex; flex-direction:column; justify-content:space-between; gap:0.03in;
+        font-size:9.6pt; line-height:1.22;
       }
-      .authorization-header { gap:0.22in; margin:0 0 0.04in; }
-      .authorization-page .institution-logo { flex-basis:1.55in; width:1.55in; height:1.35in; }
-      .authorization-page h1 { font-size:16pt; line-height:1.16; }
-      .authorization-page .school-name { font-size:12.5pt; margin-top:0.09in; }
-      .authorization-page p { margin:0; font-size:11pt; line-height:1.24; text-align:justify; }
-      .authorization-page .identity-checks { gap:0.08in 0.25in; margin:0; font-size:11pt; }
-      .authorization-page .student-data { margin:0; font-size:11pt; }
-      .authorization-page .student-data td { padding:0.07in 0.09in; }
+      .authorization-header { gap:0.2in; margin:0 0 0.04in; }
+      .authorization-page .institution-logo { flex-basis:2in; width:2in; height:1.5in; }
+      .authorization-page h1 { font-size:14pt; line-height:1.16; }
+      .authorization-page .school-name { font-size:11pt; margin-top:0.08in; }
+      .authorization-page p { margin:0; font-size:9.6pt; line-height:1.22; text-align:justify; }
+      .authorization-page .identity-checks { gap:0.06in 0.2in; margin:0; font-size:9.6pt; }
+      .authorization-page .student-data { margin:0; font-size:9.6pt; }
+      .authorization-page .student-data td { padding:0.06in 0.08in; }
       .authorization-page .terms { padding-left:0.24in; margin:0; }
-      .authorization-page .terms li { margin:0 0 0.04in; font-size:10.5pt; line-height:1.22; text-align:justify; }
-      .authorization-page .signature-area { margin-top:0; font-size:11pt; line-height:1.2; }
-      .authorization-page .signature-area p { margin:0.035in 0; }
-      .authorization-page .signature-line { width:48%; height:0.27in; margin:0.08in 0 0.03in; }
+      .authorization-page .terms li { margin:0 0 0.03in; font-size:9.2pt; line-height:1.2; text-align:justify; }
+      .authorization-page .signature-area { margin-top:0; font-size:9.6pt; line-height:1.2; }
+      .authorization-page .signature-area p { margin:0.03in 0; }
+      .authorization-page .signature-line { width:48%; height:0.25in; margin:0.08in 0 0.03in; }
       body > .transport-scholarship-page {
-        position:relative; width:8.1in; max-width:100%; height:auto; aspect-ratio:900 / 1165;
+        position:relative; width:100%; height:10.25in; margin:0 auto;
         min-height:0; padding:0; overflow:hidden;
+        display:flex; align-items:center; justify-content:center;
         break-inside:avoid; page-break-inside:avoid;
       }
+      .transport-form-sheet { width:7.5in; max-width:100%; height:auto; aspect-ratio:900 / 1165; flex:none; }
       .transport-form-background, .transport-form-overlays { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
       .transport-data-field { font-size:7.5pt; }
 
