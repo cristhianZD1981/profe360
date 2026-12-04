@@ -98,10 +98,10 @@ export function enrollmentForm(record: RecordData = {}, year = "", today = ""): 
   form.transporteDistritoCodigo = asText(record.TransporteDistritoCodigo);
   form.transportePoblado = asText(record.TransportePoblado);
   form.transporteDistanciaKm = asText(record.TransporteDistanciaKm);
-  form.transportePublicoAdecuado = record.TransportePublicoAdecuado == null ? "" : asFlag(record.TransportePublicoAdecuado) ? "true" : "false";
+  form.transportePublicoAdecuado = record.TransportePublicoAdecuado == null ? "false" : asFlag(record.TransportePublicoAdecuado) ? "true" : "false";
   form.transporteCentroMasCercano = record.TransporteCentroMasCercano == null ? "" : asFlag(record.TransporteCentroMasCercano) ? "true" : "false";
   form.transporteEspecialidadTecnica = record.TransporteEspecialidadTecnica == null ? "" : asFlag(record.TransporteEspecialidadTecnica) ? "true" : "false";
-  form.transporteEspecialidadTecnicaNombre = asText(record.TransporteEspecialidadTecnicaNombre || record.Especialidad || record.GrupoEspecialidad);
+  form.transporteEspecialidadTecnicaNombre = asText(record.TransporteEspecialidadTecnicaNombre);
   form.transporteMedios = (() => {
     try {
       const value = JSON.parse(asText(record.TransporteMediosJson || "[]"));
@@ -157,9 +157,9 @@ export function enrollmentPayload(form: EnrollmentForm, studentId: number) {
       transportePublicoAdecuado: form.transportePublicoAdecuado === "true",
       centroEducativoMasCercano: form.transporteCentroMasCercano === "true",
       especialidadTecnica: form.transporteEspecialidadTecnica === "true",
-      especialidadTecnicaNombre: form.transporteEspecialidadTecnica === "true" ? form.transporteEspecialidadTecnicaNombre.trim() || null : null,
-      mediosTransporte: [...new Set(form.transporteMedios)],
-      costoDiario: Number(form.transporteCostoDiario)
+      especialidadTecnicaNombre: form.transporteEspecialidadTecnica === "true" ? form.especialidad.trim() || form.transporteEspecialidadTecnicaNombre.trim() || null : null,
+      mediosTransporte: [],
+      costoDiario: 0
     } : null,
     permiteExcepcionProgresion: false, justificacionExcepcion: null };
 }

@@ -8,7 +8,7 @@ import {
   groupLevel, levelName, sortedGroups, automaticEnrollment, transportDescription, asDate, asFlag, asText, enrollmentError, enrollmentForm, enrollmentPayload, fullName, phonePayload,
   guardianForm, guardiansForm, isActiveEnrollment, previousEnrollment,
   saveCombined, studentError, studentForm, studentHistory, studentPayload, validAdecuacion,
-  transportModeOptions, type EnrollmentForm, type GuardianForm, type RecordData, type StudentForm
+  type EnrollmentForm, type GuardianForm, type RecordData, type StudentForm
 } from "../features/estudiantes-matricula/model";
 import "./EstudiantesMatriculaPage.css";
 
@@ -294,6 +294,7 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
       : rows.find(row => asText(row.AnioLectivoId) === year && isActiveEnrollment(row));
     const targetYear = teacherView ? asText(active?.AnioLectivoId) : year;
     const draft = enrollmentForm(active, targetYear, getCostaRicaIsoDate());
+    draft.transportePoblado ||= (contacts.find(guardian => guardian.esPrincipal) || contacts[0])?.direccionExacta || "";
     const latestTransportRequest = rows.find(row => asText(row.TransporteProvinciaCodigo));
     if (!active && latestTransportRequest) {
       const savedTransport = enrollmentForm(latestTransportRequest, targetYear, getCostaRicaIsoDate());
@@ -406,6 +407,7 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
   function changeStudent<K extends keyof StudentForm>(key: K, value: StudentForm[K]) { setForm(prev => ({ ...prev, [key]: value })); }
   function changeEnrollment<K extends keyof EnrollmentForm>(key: K, value: EnrollmentForm[K]) { setEnrollment(prev => ({ ...prev, [key]: value })); }
   function changeGuardian<K extends keyof GuardianForm>(index: number, key: K, value: GuardianForm[K]) {
+    const current = guardians[index];
     setGuardians(prev => prev.map((g, i) => {
       if (i === index) return {
         ...g,
@@ -415,6 +417,19 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
       };
       return key === "esPrincipal" && value === true ? { ...g, esPrincipal: false } : g;
     }));
+    if (index === principalGuardianIndex && key === "direccionExacta") {
+      setEnrollment(prev => ({
+        ...prev,
+        transportePoblado: !prev.transportePoblado.trim() || prev.transportePoblado === current?.direccionExacta ? asText(value) : prev.transportePoblado
+      }));
+    }
+    if (key === "esPrincipal" && value === true) {
+      const previousAddress = guardians[principalGuardianIndex]?.direccionExacta;
+      const nextAddress = guardians[index]?.direccionExacta;
+      setEnrollment(prev => !prev.transportePoblado.trim() || prev.transportePoblado === previousAddress
+        ? { ...prev, transportePoblado: nextAddress || "" }
+        : prev);
+    }
   }
   function changeTeacherGuardianConsent(value: boolean) {
     setGuardians(prev => prev.map((guardian, index) => index === principalGuardianIndex ? { ...guardian, aceptaWhatsApp: value } : guardian));
@@ -468,7 +483,6 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
     if (personalError) { setError(personalError); return; }
     if (withEnrollment && enrollment.solicitaBecaTransporte) {
       const distance = Number(enrollment.transporteDistanciaKm);
-      const dailyCost = Number(enrollment.transporteCostoDiario);
       const transportIncomplete = !enrollment.transporteNacionalidadEncargado.trim()
         || !["Masculino", "Femenino"].includes(enrollment.transporteGeneroEncargado)
         || !enrollment.transporteProvinciaCodigo || !enrollment.transporteCantonCodigo || !enrollment.transporteDistritoCodigo
@@ -476,9 +490,7 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
         || !["true", "false"].includes(enrollment.transportePublicoAdecuado)
         || !["true", "false"].includes(enrollment.transporteCentroMasCercano)
         || !["true", "false"].includes(enrollment.transporteEspecialidadTecnica)
-        || enrollment.transporteEspecialidadTecnica === "true" && !enrollment.transporteEspecialidadTecnicaNombre.trim()
-        || enrollment.transporteMedios.length === 0
-        || !enrollment.transporteCostoDiario.trim() || !Number.isFinite(dailyCost) || dailyCost < 0;
+        || enrollment.transporteEspecialidadTecnica === "true" && !(enrollment.transporteEspecialidadTecnicaNombre.trim() || enrollment.especialidad.trim());
       if (transportIncomplete) {
         setTransportDetailsCollapsed(false);
         setError("Completá todos los datos obligatorios de la solicitud de Beca de Transporte.");
@@ -530,7 +542,15 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
             return Number(record.EstudianteId);
           },
           saveEnrollment: async id => {
-            const payload = enrollmentPayload(derivedEnrollment, id);
+            const payload = enrollmentPayload({
+              ...derivedEnrollment,
+              transportePoblado: enrollment.transportePoblado.trim(),
+              transporteEspecialidadTecnicaNombre: enrollment.transporteEspecialidadTecnica === "true"
+                ? enrollment.especialidad.trim() || enrollment.transporteEspecialidadTecnicaNombre.trim()
+                : "",
+              transporteMedios: [],
+              transporteCostoDiario: ""
+            }, id);
             const response = editingId ? await api.put(`/academico/matriculas/${editingId}`, payload) : await api.post("/academico/matriculas", payload);
             const newId = Number(response.data?.data?.MatriculaId || editingId);
             if (!newId) throw new Error("El servicio no devolvió la matrícula. Actualizá el historial antes de reintentar.");
@@ -893,14 +913,12 @@ function StudentEnrollmentWorkspace({ teacherView = false }: { teacherView?: boo
                 <Field label="Provincia *"><select required value={enrollment.transporteProvinciaCodigo} onChange={e => setEnrollment(prev => ({ ...prev, transporteProvinciaCodigo: e.target.value, transporteCantonCodigo: "", transporteDistritoCodigo: "" }))}><option value="">Seleccione</option>{catalogs.provinces.map(row => <option key={row.Codigo} value={row.Codigo}>{row.Nombre}</option>)}</select></Field>
                 <Field label="Cantón *"><select required disabled={!enrollment.transporteProvinciaCodigo} value={enrollment.transporteCantonCodigo} onChange={e => setEnrollment(prev => ({ ...prev, transporteCantonCodigo: e.target.value, transporteDistritoCodigo: "" }))}><option value="">Seleccione</option>{transportCantons.map(row => <option key={row.Codigo} value={row.Codigo}>{row.Nombre}</option>)}</select></Field>
                 <Field label="Distrito *"><select required disabled={!enrollment.transporteCantonCodigo} value={enrollment.transporteDistritoCodigo} onChange={e => changeEnrollment("transporteDistritoCodigo", e.target.value)}><option value="">Seleccione</option>{transportDistricts.map(row => <option key={row.Codigo} value={row.Codigo}>{row.Nombre}</option>)}</select></Field>
-                <Field label="Poblado (opcional)"><input value={enrollment.transportePoblado} onChange={e => changeEnrollment("transportePoblado", e.target.value)} /></Field>
+                <Field label="Poblado (editable)"><input value={enrollment.transportePoblado} onChange={e => changeEnrollment("transportePoblado", e.target.value)} /></Field>
                 <Field label="Distancia al centro educativo (km) *"><input type="number" min="0" step="0.01" required value={enrollment.transporteDistanciaKm} onChange={e => changeEnrollment("transporteDistanciaKm", e.target.value)} /></Field>
-                <Field label="¿Hay transporte público adecuado al horario? *"><select required value={enrollment.transportePublicoAdecuado} onChange={e => changeEnrollment("transportePublicoAdecuado", e.target.value)}><option value="">Seleccione</option><option value="true">Sí</option><option value="false">No</option></select></Field>
+                <Field label="¿Hay transporte público adecuado al horario? *"><select required value={enrollment.transportePublicoAdecuado || "false"} onChange={e => changeEnrollment("transportePublicoAdecuado", e.target.value)}><option value="true">Sí</option><option value="false">No</option></select></Field>
                 <Field label="¿Hay otro centro educativo más cercano? *"><select required value={enrollment.transporteCentroMasCercano} onChange={e => changeEnrollment("transporteCentroMasCercano", e.target.value)}><option value="">Seleccione</option><option value="true">Sí</option><option value="false">No</option></select></Field>
                 <Field label="¿Está matriculado en una especialidad técnica? *"><select required value={enrollment.transporteEspecialidadTecnica} onChange={e => changeEnrollment("transporteEspecialidadTecnica", e.target.value)}><option value="">Seleccione</option><option value="true">Sí</option><option value="false">No</option></select></Field>
-                {enrollment.transporteEspecialidadTecnica === "true" && <Field label="¿Cuál especialidad técnica? *"><input required value={enrollment.transporteEspecialidadTecnicaNombre} onChange={e => changeEnrollment("transporteEspecialidadTecnicaNombre", e.target.value)} /></Field>}
-                <Field className="em-wide" label="Medio(s) de transporte requerido(s) *"><div className="em-transport-modes">{transportModeOptions.map(option => <Check key={option.code} label={option.label} checked={enrollment.transporteMedios.includes(option.code)} onChange={checked => setEnrollment(prev => ({ ...prev, transporteMedios: checked ? [...new Set([...prev.transporteMedios, option.code])] : prev.transporteMedios.filter(code => code !== option.code) }))} />)}</div></Field>
-                <Field label="Costo diario estimado (CRC) *"><input type="number" min="0" step="0.01" required value={enrollment.transporteCostoDiario} onChange={e => changeEnrollment("transporteCostoDiario", e.target.value)} /></Field>
+                {enrollment.transporteEspecialidadTecnica === "true" && <Field label="¿Cuál especialidad técnica? *"><input required readOnly={!!enrollment.especialidad} value={enrollment.especialidad || enrollment.transporteEspecialidadTecnicaNombre} onChange={e => changeEnrollment("transporteEspecialidadTecnicaNombre", e.target.value)} /></Field>}
               </div>}
             </div>
           </fieldset>

@@ -2513,9 +2513,11 @@ router.get("/gestion-filtros", async (req, res) => {
     const usuarioId = getUserId(req);
     const filtroProfesor = isAdminReportUser(req) ? "" : "AND u.UsuarioId = @usuarioId";
     const institucionId = Number(req.auth?.institucionId || 0);
+    const incluirAniosInactivos = String(req.query.incluirAniosInactivos || "") === "1";
 
     const aniosResult = await timedQuery("reportes.gestion-filtros.anios", () => pool.request()
       .input("institucionId", sql.Int, institucionId)
+      .input("incluirInactivos", sql.Bit, incluirAniosInactivos)
       .query(`
         SELECT
           AnioLectivoId,
@@ -2525,7 +2527,7 @@ router.get("/gestion-filtros", async (req, res) => {
           Activo
         FROM dbo.AnioLectivo
         WHERE InstitucionId = @institucionId
-          AND Activo = 1
+          AND (@incluirInactivos = 1 OR Activo = 1)
         ORDER BY FechaInicio DESC, AnioLectivoId DESC
       `));
 
@@ -2618,6 +2620,7 @@ router.get("/gestion-filtros", async (req, res) => {
               WHEN UPPER(LTRIM(RTRIM(ISNULL(Descripcion, N'')))) = N'PLAN NACIONAL' THEN N'PLAN NACIONAL'
               WHEN UPPER(LTRIM(RTRIM(ISNULL(Descripcion, N'')))) = N'REGULAR' THEN N'REGULAR'
               WHEN UPPER(LTRIM(RTRIM(ISNULL(Descripcion, N'')))) IN (N'TRASLADO', N'TRASLADOS') THEN N'TRASLADOS'
+              WHEN UPPER(LTRIM(RTRIM(ISNULL(Descripcion, N'')))) = N'NUEVO INGRESO' THEN N'NUEVO INGRESO'
               ELSE NULL
             END
           FROM dbo.TipoEstudiante
@@ -2630,6 +2633,7 @@ router.get("/gestion-filtros", async (req, res) => {
             WHEN N'PLAN NACIONAL' THEN N'Plan Nacional'
             WHEN N'REGULAR' THEN N'Regular'
             WHEN N'TRASLADOS' THEN N'Traslados'
+            WHEN N'NUEVO INGRESO' THEN N'Nuevo Ingreso'
             ELSE Valor
           END
         FROM TiposNormalizados
@@ -3454,6 +3458,7 @@ router.get("/gestion-profe", async (req, res) => {
   const gradoRaw = req.query.grado ? Number(req.query.grado) : null;
   const grado = Number.isFinite(gradoRaw) ? gradoRaw : null;
   const tipoEstudiante = String(req.query.tipoEstudiante || "").trim().toUpperCase() || null;
+  const estadoMatricula = String(req.query.estadoMatricula || "").trim().toUpperCase() || null;
   const adecuacion = String(req.query.adecuacion || "").trim() || null;
   let desde = String(req.query.desde || "").trim() || null;
   let hasta = String(req.query.hasta || "").trim() || null;
@@ -3479,6 +3484,7 @@ router.get("/gestion-profe", async (req, res) => {
 
   const request = pool.request()
     .input("institucionId", sql.Int, institucionId)
+    .input("tipo", sql.NVarChar(50), tipo)
     .input("grupoId", sql.Int, grupoId)
     .input("estudianteId", sql.Int, estudianteId)
     .input("profesorId", sql.Int, profesorId)
@@ -3486,6 +3492,7 @@ router.get("/gestion-profe", async (req, res) => {
     .input("grado", sql.Int, grado)
     .input("tipoEstudiante", sql.NVarChar(50), tipoEstudiante)
     .input("adecuacion", sql.NVarChar(200), adecuacion)
+    .input("estadoMatricula", sql.NVarChar(50), estadoMatricula)
     .input("desde", sql.Date, desde)
     .input("hasta", sql.Date, hasta);
 
@@ -3586,7 +3593,7 @@ router.get("/gestion-profe", async (req, res) => {
     return ok(res, reporte);
   }
 
-  if (tipo === "ESTUDIANTES") {
+  if (tipo === "ESTUDIANTES" || tipo === "MATRICULADOS") {
     try {
       const result = await timedQuery("reportes.gestion-profe.estudiantes", () => request.query(`
         WITH TipoEstudianteFiltro AS (
@@ -3598,6 +3605,7 @@ router.get("/gestion-profe", async (req, res) => {
               (@tipoEstudiante = N'PLAN NACIONAL' AND UPPER(LTRIM(RTRIM(ISNULL(te.Descripcion, N'')))) = N'PLAN NACIONAL')
               OR (@tipoEstudiante = N'REGULAR' AND UPPER(LTRIM(RTRIM(ISNULL(te.Descripcion, N'')))) = N'REGULAR')
               OR (@tipoEstudiante = N'TRASLADOS' AND UPPER(LTRIM(RTRIM(ISNULL(te.Descripcion, N'')))) IN (N'TRASLADO', N'TRASLADOS'))
+              OR (@tipoEstudiante = N'NUEVO INGRESO' AND UPPER(LTRIM(RTRIM(ISNULL(te.Descripcion, N'')))) = N'NUEVO INGRESO')
             )
         ),
         BaseEstudiantes AS (
@@ -3605,6 +3613,8 @@ router.get("/gestion-profe", async (req, res) => {
             m.MatriculaId,
             m.Estado AS EstadoMatricula,
             m.AnioLectivoId,
+            m.FechaMatricula,
+            m.UsuarioRegistroId,
             e.EstudianteId,
             e.Identificacion,
             e.TipoIdentificacion,
@@ -3633,21 +3643,35 @@ router.get("/gestion-profe", async (req, res) => {
             e.Observaciones,
             ${suspensionVigenteSelectSql},
             g.GrupoId,
-            g.Nombre AS GrupoNombre,
-            TRY_CONVERT(int, LEFT(LTRIM(g.Nombre), PATINDEX('%[^0-9]%', LTRIM(g.Nombre) + 'X') - 1)) AS GradoNumero
+            md.NivelAcademico,
+            md.SeccionTexto,
+            COALESCE(NULLIF(g.Nombre, N''), NULLIF(md.SeccionTexto, N''), N'Grupo pendiente de asignar') AS GrupoNombre,
+            COALESCE(
+              TRY_CONVERT(int, LEFT(LTRIM(g.Nombre), PATINDEX('%[^0-9]%', LTRIM(g.Nombre) + 'X') - 1)),
+              TRY_CONVERT(int, md.NivelAcademico)
+            ) AS GradoNumero
           FROM dbo.Matricula m
           INNER JOIN dbo.Estudiante e
             ON e.EstudianteId = m.EstudianteId
           ${getSuspensionVigenteApplySql("e")}
-          INNER JOIN dbo.Grupo g
+          LEFT JOIN dbo.Grupo g
             ON g.GrupoId = m.GrupoId
+          LEFT JOIN dbo.MatriculaDetalle md
+            ON md.MatriculaId = m.MatriculaId
           WHERE e.InstitucionId = @institucionId
             AND e.Activo = 1
-            AND ISNULL(m.Estado, N'') <> N'Inactiva'
-            AND TRY_CONVERT(int, LEFT(LTRIM(g.Nombre), PATINDEX('%[^0-9]%', LTRIM(g.Nombre) + 'X') - 1)) BETWEEN 7 AND 12
+            AND (@tipo = N'MATRICULADOS' OR UPPER(LTRIM(RTRIM(ISNULL(m.Estado, N'')))) <> N'INACTIVA')
+            AND (@tipo = N'MATRICULADOS' OR TRY_CONVERT(int, LEFT(LTRIM(g.Nombre), PATINDEX('%[^0-9]%', LTRIM(g.Nombre) + 'X') - 1)) BETWEEN 7 AND 12)
+            AND (@tipo <> N'MATRICULADOS' OR @anioLectivoId IS NULL OR m.AnioLectivoId = @anioLectivoId)
+            AND (@tipo <> N'MATRICULADOS' OR @estadoMatricula IS NULL OR UPPER(LTRIM(RTRIM(ISNULL(m.Estado, N'')))) = @estadoMatricula)
+            AND (@tipo <> N'MATRICULADOS' OR @desde IS NULL OR CONVERT(date, m.FechaMatricula) >= @desde)
+            AND (@tipo <> N'MATRICULADOS' OR @hasta IS NULL OR CONVERT(date, m.FechaMatricula) <= @hasta)
             AND (@grupoId IS NULL OR g.GrupoId = @grupoId)
             AND (@estudianteId IS NULL OR e.EstudianteId = @estudianteId)
-            AND (@grado IS NULL OR TRY_CONVERT(int, LEFT(LTRIM(g.Nombre), PATINDEX('%[^0-9]%', LTRIM(g.Nombre) + 'X') - 1)) = @grado)
+            AND (@grado IS NULL OR COALESCE(
+              TRY_CONVERT(int, LEFT(LTRIM(g.Nombre), PATINDEX('%[^0-9]%', LTRIM(g.Nombre) + 'X') - 1)),
+              TRY_CONVERT(int, md.NivelAcademico)
+            ) = @grado)
             AND (
               @tipoEstudiante IS NULL
               OR EXISTS (
@@ -3757,6 +3781,8 @@ router.get("/gestion-profe", async (req, res) => {
           b.Observaciones AS [Observaciones],
           b.EstadoMatricula AS [Estado Matrícula],
           ISNULL(a.Nombre, N'') AS [Curso Lectivo],
+          CONVERT(varchar(10), b.FechaMatricula, 103) AS [Fecha Matrícula],
+          COALESCE(NULLIF(LTRIM(RTRIM(CONCAT(ISNULL(um.Nombre, N''), N' ', ISNULL(um.PrimerApellido, N''), N' ', ISNULL(um.SegundoApellido, N'')))), N''), NULLIF(LTRIM(RTRIM(um.Correo)), N''), N'No registrado') AS [Funcionario Matrícula],
           ep.Encargado1Nombre AS [Encargado 1],
           ep.Encargado1Identificacion AS [Cédula Encargado 1],
           ep.Encargado1Parentesco AS [Parentesco 1],
@@ -3785,6 +3811,8 @@ router.get("/gestion-profe", async (req, res) => {
           ON rt.RutaTransporteId = b.RutaTransporteId
         LEFT JOIN dbo.AnioLectivo a
           ON a.AnioLectivoId = b.AnioLectivoId
+        LEFT JOIN dbo.Usuario um
+          ON um.UsuarioId = b.UsuarioRegistroId
         LEFT JOIN EncargadosPivot ep
           ON ep.EstudianteId = b.EstudianteId
         ORDER BY
@@ -3797,15 +3825,150 @@ router.get("/gestion-profe", async (req, res) => {
           b.EstudianteId
         OPTION (RECOMPILE)
       `));
-      return ok(res, result.recordset);
+      let rows = result.recordset || [];
+      if (tipo === "MATRICULADOS") {
+        const anticipadaRequest = pool.request()
+          .input("institucionId", sql.Int, institucionId)
+          .input("anioLectivoId", sql.Int, anioLectivoId)
+          .input("grado", sql.Int, grado)
+          .input("tipoEstudiante", sql.NVarChar(50), tipoEstudiante)
+          .input("adecuacion", sql.NVarChar(200), adecuacion)
+          .input("estadoMatricula", sql.NVarChar(50), estadoMatricula)
+          .input("desde", sql.Date, desde)
+          .input("hasta", sql.Date, hasta)
+          .input("q", sql.NVarChar(200), q ? `%${q}%` : null)
+          .input("grupoId", sql.Int, grupoId);
+        const anticipadas = await timedQuery("reportes.gestion-profe.matriculados-anticipados", () => anticipadaRequest.query(`
+          SELECT
+            ma.FechaMatricula,
+            ma.TipoMatricula,
+            ma.Especialidad,
+            ma.Observacion,
+            e.Identificacion AS [Cédula],
+            e.TipoIdentificacion AS [Tipo Identificación],
+            e.PrimerApellido AS [Primer Apellido],
+            e.SegundoApellido AS [Segundo Apellido],
+            e.Nombre AS [Nombre],
+            LTRIM(RTRIM(CONCAT(ISNULL(e.PrimerApellido, N''), N' ', ISNULL(e.SegundoApellido, N''), N' ', ISNULL(e.Nombre, N'')))) AS [Nombre Completo],
+            e.Correo AS [Correo],
+            e.Telefono AS [Teléfono],
+            COALESCE(NULLIF(LTRIM(RTRIM(ma.Grado)), N''), N'') AS [Grado],
+            COALESCE(NULLIF(LTRIM(RTRIM(ma.Seccion)), N''), N'Pendiente de asignar') AS [Sección],
+            COALESCE(NULLIF(ma.TipoMatricula, N''), N'') AS [Tipo Estudiante],
+            COALESCE(NULLIF(ma.Especialidad, N''), N'') AS [Especialidad],
+            N'PENDIENTE (ANTICIPADA)' AS [Estado Matrícula],
+            a.Nombre AS [Curso Lectivo],
+            CONVERT(varchar(10), ma.FechaMatricula, 103) AS [Fecha Matrícula],
+            N'No registrado en la pre matrícula' AS [Funcionario Matrícula],
+            ma.Observacion AS [Observaciones],
+            N'' AS [Repitente], N'' AS [Refugiado], N'' AS [Autoriza WhatsApp Encargado],
+            N'' AS [Tiene Adecuación], e.Adecuacion AS [Tipo de Adecuación]
+          FROM dbo.MatriculaAnticipada ma
+          INNER JOIN dbo.Estudiante e ON e.EstudianteId = ma.EstudianteId
+          INNER JOIN dbo.AnioLectivo a ON a.AnioLectivoId = ma.AnioLectivoId
+          WHERE ma.InstitucionId = @institucionId
+            AND ma.Estado = N'PENDIENTE'
+            AND (@estadoMatricula IS NULL OR @estadoMatricula = N'PENDIENTE (ANTICIPADA)')
+            AND (@desde IS NULL OR CONVERT(date, ma.FechaMatricula) >= @desde)
+            AND (@hasta IS NULL OR CONVERT(date, ma.FechaMatricula) <= @hasta)
+            AND (@anioLectivoId IS NULL OR ma.AnioLectivoId = @anioLectivoId)
+            AND (@grado IS NULL OR TRY_CONVERT(int, ma.Grado) = @grado)
+            AND (@tipoEstudiante IS NULL OR UPPER(LTRIM(RTRIM(ISNULL(ma.TipoMatricula, N'')))) = @tipoEstudiante
+              OR (@tipoEstudiante = N'TRASLADOS' AND UPPER(LTRIM(RTRIM(ISNULL(ma.TipoMatricula, N'')))) = N'TRASLADO'))
+            AND (@adecuacion IS NULL OR UPPER(LTRIM(RTRIM(ISNULL(e.Adecuacion, N'')))) = UPPER(LTRIM(RTRIM(@adecuacion))) )
+            AND (@q IS NULL OR e.Identificacion LIKE @q OR e.Nombre LIKE @q OR e.PrimerApellido LIKE @q OR e.SegundoApellido LIKE @q
+              OR LTRIM(RTRIM(CONCAT(ISNULL(e.PrimerApellido, N''), N' ', ISNULL(e.SegundoApellido, N''), N' ', ISNULL(e.Nombre, N'')))) LIKE @q)
+            AND (@grupoId IS NULL OR EXISTS (
+              SELECT 1 FROM dbo.Grupo gf
+              WHERE gf.GrupoId = @grupoId AND gf.AnioLectivoId = ma.AnioLectivoId
+                AND (LTRIM(RTRIM(ISNULL(ma.Seccion, N''))) = LTRIM(RTRIM(gf.Nombre))
+                  OR CONCAT(LTRIM(RTRIM(ISNULL(ma.Grado, N''))), N'-', LTRIM(RTRIM(ISNULL(ma.Seccion, N'')))) = LTRIM(RTRIM(gf.Nombre)))
+            ))
+          ORDER BY e.PrimerApellido, e.SegundoApellido, e.Nombre, ma.FechaMatricula
+        `));
+        const preinscritosRequest = pool.request()
+          .input("institucionId", sql.Int, institucionId)
+          .input("anioLectivoId", sql.Int, anioLectivoId)
+          .input("grado", sql.Int, grado)
+          .input("tipoEstudiante", sql.NVarChar(50), tipoEstudiante)
+          .input("adecuacion", sql.NVarChar(200), adecuacion)
+          .input("estadoMatricula", sql.NVarChar(50), estadoMatricula)
+          .input("desde", sql.Date, desde)
+          .input("hasta", sql.Date, hasta)
+          .input("q", sql.NVarChar(200), q ? `%${q}%` : null)
+          .input("grupoId", sql.Int, grupoId);
+        const preinscritos2027 = await timedQuery("reportes.gestion-profe.matriculados-nuevo-ingreso-2027", () => preinscritosRequest.query(`
+          SELECT
+            e.Identificacion AS [Cédula],
+            e.TipoIdentificacion AS [Tipo Identificación],
+            e.PrimerApellido AS [Primer Apellido],
+            e.SegundoApellido AS [Segundo Apellido],
+            e.Nombre AS [Nombre],
+            LTRIM(RTRIM(CONCAT(ISNULL(e.PrimerApellido, N''), N' ', ISNULL(e.SegundoApellido, N''), N' ', ISNULL(e.Nombre, N'')))) AS [Nombre Completo],
+            CONVERT(varchar(10), e.FechaNacimiento, 103) AS [Fecha Nacimiento],
+            e.Sexo AS [Sexo],
+            e.Correo AS [Correo],
+            e.Telefono AS [Teléfono],
+            e.Nacionalidad AS [Nacionalidad],
+            N'Nuevo Ingreso' AS [Tipo Estudiante],
+            N'7' AS [Grado],
+            N'Pendiente de asignar' AS [Sección],
+            N'PREINSCRITO (SIN MATRÍCULA)' AS [Estado Matrícula],
+            a.Nombre AS [Curso Lectivo],
+            N'' AS [Fecha Matrícula],
+            N'Pendiente de matrícula' AS [Funcionario Matrícula],
+            e.Adecuacion AS [Tipo de Adecuación],
+            e.Observaciones AS [Observaciones]
+          FROM dbo.Estudiante e
+          INNER JOIN dbo.TipoEstudiante te ON te.TipoEstudianteId = e.TipoEstudianteId
+          INNER JOIN dbo.AnioLectivo a ON a.AnioLectivoId = @anioLectivoId
+          WHERE @anioLectivoId IS NOT NULL
+            AND (@estadoMatricula IS NULL OR @estadoMatricula = N'PREINSCRITO (SIN MATRÍCULA)')
+            AND @desde IS NULL AND @hasta IS NULL
+            AND a.Nombre LIKE N'%2027%'
+            AND a.InstitucionId = @institucionId
+            AND e.InstitucionId = @institucionId
+            AND e.Activo = 1
+            AND UPPER(LTRIM(RTRIM(ISNULL(te.Descripcion, N'')))) = N'NUEVO INGRESO'
+            AND (@grado IS NULL OR @grado = 7)
+            AND (@grupoId IS NULL)
+            AND (@tipoEstudiante IS NULL OR @tipoEstudiante = N'NUEVO INGRESO')
+            AND (@adecuacion IS NULL OR UPPER(LTRIM(RTRIM(ISNULL(e.Adecuacion, N'')))) = UPPER(LTRIM(RTRIM(@adecuacion))))
+            AND (@q IS NULL OR e.Identificacion LIKE @q OR e.Nombre LIKE @q OR e.PrimerApellido LIKE @q OR e.SegundoApellido LIKE @q
+              OR LTRIM(RTRIM(CONCAT(ISNULL(e.PrimerApellido, N''), N' ', ISNULL(e.SegundoApellido, N''), N' ', ISNULL(e.Nombre, N'')))) LIKE @q)
+            AND NOT EXISTS (
+              SELECT 1 FROM dbo.Matricula m
+              WHERE m.EstudianteId = e.EstudianteId AND m.AnioLectivoId = @anioLectivoId
+                AND UPPER(LTRIM(RTRIM(ISNULL(m.Estado, N'')))) <> N'INACTIVA'
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM dbo.MatriculaAnticipada ma
+              WHERE ma.EstudianteId = e.EstudianteId AND ma.AnioLectivoId = @anioLectivoId
+                AND ma.Estado <> N'ANULADA'
+            )
+          ORDER BY e.PrimerApellido, e.SegundoApellido, e.Nombre
+        `));
+        const columns = Object.keys(rows[0] || {});
+        const normalizedAnticipadas = (anticipadas.recordset || []).map((item: any) => {
+          const row: Record<string, any> = Object.fromEntries(columns.map((column) => [column, null]));
+          Object.assign(row, item, {
+            "Curso Lectivo": item["Curso Lectivo"],
+            "Estado Matrícula": "PENDIENTE (ANTICIPADA)",
+            Suspendido: 0
+          });
+          return row;
+        });
+        rows = [...rows, ...normalizedAnticipadas, ...(preinscritos2027.recordset || [])];
+      }
+      return ok(res, rows);
     } catch (error: any) {
-      console.error("Error generando reporte de estudiantes:", error);
+      console.error(`Error generando reporte ${tipo.toLowerCase()}:`, error);
       const isTimeout = String(error?.code || error?.number || "").toUpperCase() === "ETIMEOUT";
       return res.status(isTimeout ? 504 : 500).json({
         ok: false,
         message: isTimeout
           ? "La consulta del reporte de estudiantes tardó demasiado. Probá con un filtro más específico o intentá de nuevo."
-          : "No se pudo generar el reporte de estudiantes"
+          : `No se pudo generar el reporte ${tipo.toLowerCase()}`
       });
     }
   }

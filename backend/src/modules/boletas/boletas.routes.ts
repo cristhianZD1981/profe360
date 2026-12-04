@@ -799,19 +799,12 @@ function buildBoletaHtml(params: {
   const esMasculino = ["M", "MASCULINO", "HOMBRE"].includes(sexoEstudiante);
   const esFemenino = ["F", "FEMENINO", "MUJER"].includes(sexoEstudiante);
   const especialidadTransporte = String(matricula?.Especialidad || matricula?.GrupoEspecialidad || "").trim();
+  const especialidadTecnica = matricula?.TransporteEspecialidadTecnica == null
+    ? !!especialidadTransporte
+    : matricula.TransporteEspecialidadTecnica === true || matricula.TransporteEspecialidadTecnica === 1;
   const encargadoSolicitud = encargados.find((item) => item.principal) || encargados[0] || null;
   const gradoSolicitud = matricula?.NivelAcademico || matricula?.GrupoNivel || matricula?.GrupoNivelAcademico || "";
   const fechaRegistroMatricula = formatDateSlash(matricula?.FechaMatricula);
-  const mediosTransporteSolicitud = (() => {
-    try {
-      const parsed = JSON.parse(String(matricula?.TransporteMediosJson || "[]"));
-      return new Set(Array.isArray(parsed) ? parsed.map((item: any) => String(item)) : []);
-    } catch { return new Set<string>(); }
-  })();
-  const costoTransporteDiario = Number(matricula?.TransporteCostoDiario);
-  const costoTransporteFormato = Number.isFinite(costoTransporteDiario)
-    ? new Intl.NumberFormat("es-CR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(costoTransporteDiario)
-    : "";
   const formularioTransporteContenido = [
     formularioTransporteField(fechaRegistroMatricula, [32, 689, 124, 705]),
     formularioTransporteField(estudiante?.PrimerApellido, [42, 635, 177.2, 651]),
@@ -835,22 +828,15 @@ function buildBoletaHtml(params: {
     formularioTransporteField(matricula?.TransporteProvincia, [42, 486, 168, 502]),
     formularioTransporteField(matricula?.TransporteCanton, [175, 486, 302, 502]),
     formularioTransporteField(matricula?.TransporteDistrito, [309, 486, 435, 502]),
-    formularioTransporteField(matricula?.TransportePoblado, [442, 486, 568, 502]),
+    formularioTransporteField(matricula?.TransportePoblado || encargadoSolicitud?.direccion, [442, 486, 568, 502]),
     formularioTransporteField(matricula?.TransporteDistanciaKm, [42, 437, 104, 453]),
     formularioTransporteCheck(matricula?.TransportePublicoAdecuado === true, [236, 418, 246, 428]),
-    formularioTransporteCheck(matricula?.TransportePublicoAdecuado === false, [274, 418, 284, 428]),
+    formularioTransporteCheck(matricula?.TransportePublicoAdecuado === false || matricula?.TransportePublicoAdecuado == null, [274, 418, 284, 428]),
     formularioTransporteCheck(matricula?.TransporteCentroMasCercano === true, [480, 418, 490, 428]),
     formularioTransporteCheck(matricula?.TransporteCentroMasCercano === false, [518, 418, 528, 428]),
-    formularioTransporteCheck(matricula?.TransporteEspecialidadTecnica === true, [231, 372, 241, 382]),
-    formularioTransporteCheck(matricula?.TransporteEspecialidadTecnica === false, [275, 372, 285, 382]),
-    formularioTransporteField(matricula?.TransporteEspecialidadTecnica === true ? matricula?.TransporteEspecialidadTecnicaNombre || especialidadTransporte : "", [331, 369, 567, 384]),
-    formularioTransporteCheck(mediosTransporteSolicitud.has("AUTOBUS_CONTRATADO"), [42, 302, 52, 312]),
-    formularioTransporteCheck(mediosTransporteSolicitud.has("AUTOBUS_PUBLICO"), [305, 302, 315, 312]),
-    formularioTransporteCheck(mediosTransporteSolicitud.has("TAXI_FORMAL"), [42, 288, 52, 298]),
-    formularioTransporteCheck(mediosTransporteSolicitud.has("CABOTAJE_MAYOR"), [305, 288, 315, 298]),
-    formularioTransporteCheck(mediosTransporteSolicitud.has("CABOTAJE_MENOR"), [42, 273, 52, 283]),
-    formularioTransporteCheck(mediosTransporteSolicitud.has("VEHICULO_4X4"), [305, 273, 315, 283]),
-    formularioTransporteField(costoTransporteFormato, [464, 314, 568, 330]),
+    formularioTransporteCheck(especialidadTecnica, [231, 372, 241, 382]),
+    formularioTransporteCheck(!especialidadTecnica, [275, 372, 285, 382]),
+    formularioTransporteField(especialidadTecnica ? especialidadTransporte || matricula?.TransporteEspecialidadTecnicaNombre : "", [331, 369, 567, 384]),
     formularioTransporteField(fechaRegistroMatricula, [94, 162, 176, 176]),
     formularioTransporteField(matricula?.UsuarioMatriculaNombre, [184, 162, 334, 176]),
   ].join("");
@@ -889,31 +875,31 @@ function buildBoletaHtml(params: {
 
     .top-header {
       display: grid;
-      grid-template-columns: 420px 1fr 82px;
+      grid-template-columns: 380px minmax(0, 1fr) 132px;
       align-items: center;
       gap: 0;
       padding: 4px 0 2px 0;
       border-bottom: 1px solid #444;
-      min-height: 78px;
+      min-height: 110px;
     }
 
     .top-left {
       display: flex;
       align-items: center;
       justify-content: flex-start;
-      min-height: 72px;
+      min-height: 102px;
       overflow: hidden;
     }
 
     .top-left img {
       width: 100%;
-      max-height: 72px;
+      max-height: 96px;
       object-fit: contain;
       display: block;
     }
 
     .top-center {
-      min-height: 72px;
+      min-height: 102px;
       display: flex;
       flex-direction: column;
       justify-content: center;
@@ -944,13 +930,13 @@ function buildBoletaHtml(params: {
       display: flex;
       align-items: center;
       justify-content: center;
-      min-height: 72px;
+      min-height: 102px;
       padding-left: 4px;
     }
 
     .top-right img {
-      width: 68px;
-      height: 68px;
+      width: 124px;
+      height: 110px;
       object-fit: contain;
       display: block;
     }
@@ -1068,13 +1054,13 @@ function buildBoletaHtml(params: {
       text-align: center;
       font-size: 17px;
       line-height: 1.25;
-      margin: 8px 72px 8px 0;
+      margin: 8px 158px 8px 0;
     }
 
     .authorization-page .institution-logo, .transport-scholarship-page .institution-logo {
       float: right;
-      width: 72px;
-      height: 72px;
+      width: 144px;
+      height: 124px;
       object-fit: contain;
       margin: 0 0 8px 14px;
     }
@@ -1083,16 +1069,16 @@ function buildBoletaHtml(params: {
       text-align: center;
       font-size: 13px;
       font-weight: 700;
-      margin: 0 80px 20px 0;
+      margin: 0 158px 20px 0;
     }
 
-    .authorization-page p { margin: 10px 0; font-size: 11.5px; }
+    .authorization-page p { margin: 10px 0; font-size: 11.5px; text-align: justify; }
     .authorization-page .identity-checks { display:flex; flex-wrap:wrap; gap:8px 24px; margin:12px 0; font-size:12px; }
     .authorization-page .student-data { width:100%; border-collapse:collapse; margin:16px 0; font-size:11.5px; }
     .authorization-page .student-data td { border:1px solid #8b8b8b; padding:8px; vertical-align:top; }
     .authorization-page .print-line { display:inline-block; min-width:180px; border-bottom:1px solid #333; min-height:18px; }
     .authorization-page .terms { padding-left:22px; margin:8px 0 14px; }
-    .authorization-page .terms li { margin:0 0 8px; font-size:10.5px; }
+    .authorization-page .terms li { margin:0 0 8px; font-size:10.5px; text-align: justify; }
     .authorization-page .signature-area { margin-top:30px; font-size:11.5px; }
     .authorization-page .signature-line { width:55%; border-bottom:1px solid #333; height:34px; margin:20px 0 4px; }
     .matricula-user-registration { margin-top:2px; font-size:7px; line-height:1.05; }
@@ -1139,49 +1125,53 @@ function buildBoletaHtml(params: {
     }
 
     @media print {
-      @page { size: letter portrait; margin: 0.28in; }
-      body > .page:first-child {
-        width: 100%; height: 10.4in; margin: 0; padding: 0 7px 8px;
-        overflow: hidden; zoom: .9; border: 0; box-shadow: none;
+      @page { size: letter portrait; margin: 0.18in; }
+      #boleta-document > .page:first-child {
+        width: 100%; height: 10.6in; margin: 0; padding: 0 7px 8px;
+        overflow: hidden; zoom: .97; border: 0; box-shadow: none;
       }
-      body > .page:first-child .top-header { min-height: 62px; padding: 2px 0; }
-      body > .page:first-child .top-left,
-      body > .page:first-child .top-center,
-      body > .page:first-child .top-right { min-height: 58px; }
-      body > .page:first-child .top-left img { max-height: 56px; }
-      body > .page:first-child .top-right img { width: 54px; height: 54px; }
-      body > .page:first-child .titulo { font-size: 16px; margin: 4px 0; padding: 2px 0; }
-      body > .page:first-child .box { margin-bottom: 4px; padding: 2px; }
-      body > .page:first-child .box-title { font-size: 10px; padding: 1px 4px; margin-bottom: 2px; }
-      body > .page:first-child .form-table { font-size: 9px; }
-      body > .page:first-child .form-table td { padding: 1px 3px; }
-      body > .page:first-child .label { font-size: 8px; }
-      body > .page:first-child .value { min-height: 11px; margin-top: 1px; font-size: 9px; line-height: 1.05; }
-      body > .page:first-child .firma-wrap { gap: 12px; margin-top: 10px; margin-bottom: 5px; }
-      body > .page:first-child .firma-box { height: 52px; }
-      body > .page:first-child .firma-linea { height: 32px; }
-      body > .page:first-child .firma-label { font-size: 8px; }
-      body > .page:first-child .observaciones-grid { gap: 8px; }
-      body > .page:first-child .observaciones-box { min-height: 38px; padding: 3px; font-size: 9px; }
-      body > .page:first-child .footer { font-size: 7px; margin-top: 3px; padding-top: 2px; }
+      #boleta-document > .page:first-child .top-header { grid-template-columns: 38% minmax(0, 1fr) 124px; min-height: 108px; padding: 2px 0; }
+      #boleta-document > .page:first-child .top-left,
+      #boleta-document > .page:first-child .top-center,
+      #boleta-document > .page:first-child .top-right { min-height: 102px; }
+      #boleta-document > .page:first-child .top-left img { max-height: 92px; }
+      #boleta-document > .page:first-child .top-right img { width: 116px; height: 102px; transform: scale(1.1); }
+      #boleta-document > .page:first-child .titulo { font-size: 16px; margin: 4px 0; padding: 2px 0; }
+      #boleta-document > .page:first-child .box { margin-bottom: 4px; padding: 2px; }
+      #boleta-document > .page:first-child .box-title { font-size: 10px; padding: 1px 4px; margin-bottom: 2px; }
+      #boleta-document > .page:first-child .form-table { font-size: 9.5px; }
+      #boleta-document > .page:first-child .form-table td { padding: 1px 3px; }
+      #boleta-document > .page:first-child .label { font-size: 8.5px; }
+      #boleta-document > .page:first-child .value { min-height: 11px; margin-top: 1px; font-size: 9.5px; line-height: 1.08; }
+      #boleta-document > .page:first-child .firma-wrap { gap: 12px; margin-top: 10px; margin-bottom: 5px; }
+      #boleta-document > .page:first-child .firma-box { height: 52px; }
+      #boleta-document > .page:first-child .firma-linea { height: 32px; }
+      #boleta-document > .page:first-child .firma-label { font-size: 8px; }
+      #boleta-document > .page:first-child .observaciones-grid { gap: 8px; }
+      #boleta-document > .page:first-child .observaciones-box { min-height: 38px; padding: 3px; font-size: 9px; }
+      #boleta-document > .page:first-child .footer { font-size: 7px; margin-top: 3px; padding-top: 2px; }
       .authorization-page, .transport-scholarship-page {
-        width:auto; min-height:0; height:10.4in; margin:0; padding:0.35in 0.5in;
+        width:auto; min-height:0; height:10.6in; margin:0; padding:0.25in 0.42in;
         border:0; box-shadow:none; break-before:page; page-break-before:always;
       }
+      #boleta-document > .page:first-child:not(:last-child), .authorization-page:not(:last-child) {
+        break-after:page; page-break-after:always;
+      }
+      .page { break-inside:avoid; page-break-inside:avoid; }
       body > .authorization-page:first-child { break-before:auto; page-break-before:auto; }
-      .authorization-page { overflow:hidden; font-size:9.5px; line-height:1.15; }
-      .authorization-page h1 { font-size:13px; line-height:1.1; margin:2px 54px 4px 0; }
-      .authorization-page .institution-logo { width:46px; height:46px; margin:0 0 4px 8px; }
-      .authorization-page .school-name { font-size:10px; margin:0 54px 6px 0; }
-      .authorization-page p { margin:4px 0; font-size:9px; line-height:1.12; }
-      .authorization-page .identity-checks { gap:4px 18px; margin:4px 0; font-size:9px; }
-      .authorization-page .student-data { margin:6px 0; font-size:9px; }
+      .authorization-page { overflow:hidden; font-size:10.3px; line-height:1.22; }
+      .authorization-page h1 { font-size:15px; line-height:1.18; margin:4px 152px 8px 0; }
+      .authorization-page .institution-logo { width:136px; height:116px; margin:0 0 8px 12px; transform:scale(1.12); transform-origin:top right; }
+      .authorization-page .school-name { font-size:11px; margin:0 152px 10px 0; }
+      .authorization-page p { margin:6px 0; font-size:10.2px; line-height:1.22; text-align:justify; }
+      .authorization-page .identity-checks { gap:5px 18px; margin:6px 0; font-size:10.2px; }
+      .authorization-page .student-data { margin:8px 0; font-size:10.2px; }
       .authorization-page .student-data td { padding:4px 5px; }
       .authorization-page .terms { padding-left:18px; margin:4px 0 6px; }
-      .authorization-page .terms li { margin:0 0 3px; font-size:8.5px; line-height:1.1; }
-      .authorization-page .signature-area { margin-top:4px; font-size:9px; line-height:1.1; }
-      .authorization-page .signature-area p { margin:2px 0; }
-      .authorization-page .signature-line { width:42%; height:14px; margin:6px 0 2px; }
+      .authorization-page .terms li { margin:0 0 4px; font-size:10px; line-height:1.2; text-align:justify; }
+      .authorization-page .signature-area { margin-top:8px; font-size:10.2px; line-height:1.2; }
+      .authorization-page .signature-area p { margin:3px 0; }
+      .authorization-page .signature-line { width:42%; height:20px; margin:8px 0 3px; }
       .transport-scholarship-page h1 { margin-top:1.7in; }
       .transport-scholarship-page {
         width:7.94in; height:10.27in; min-height:0; margin:0; padding:0;

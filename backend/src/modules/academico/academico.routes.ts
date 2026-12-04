@@ -61,7 +61,7 @@ function normalizarSolicitudTransporte(solicitud: any): { error?: string; data?:
   if (poblado && poblado.length > 150) return { error: "El poblado no puede superar los 150 caracteres." };
   if (!Number.isFinite(distanciaKm) || distanciaKm < 0 || distanciaKm > 999999) return { error: "Indicá una distancia válida en kilómetros." };
   if (booleans.some(value => typeof value !== "boolean")) return { error: "Completá las respuestas de transporte público, centro más cercano y especialidad técnica." };
-  if (medios.length === 0 || medios.some(value => !mediosTransportePermitidos.has(value))) return { error: "Seleccioná al menos un medio de transporte válido." };
+  if (medios.some(value => !mediosTransportePermitidos.has(value))) return { error: "Seleccioná medios de transporte válidos." };
   if (solicitud.especialidadTecnica && !especialidadTecnicaNombre) return { error: "Indicá el nombre de la especialidad técnica." };
   if (especialidadTecnicaNombre && especialidadTecnicaNombre.length > 150) return { error: "El nombre de la especialidad no puede superar los 150 caracteres." };
   if (!Number.isFinite(costoDiario) || costoDiario < 0 || costoDiario > 9999999999.99) return { error: "Indicá un costo diario válido en colones." };

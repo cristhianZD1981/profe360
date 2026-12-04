@@ -20,6 +20,7 @@ type TipoReporte =
   | "SITUACIONES_ESPECIALES"
   | "SECCIONES"
   | "ESTUDIANTES"
+  | "MATRICULADOS"
   | "PROMEDIOS_ACADEMICOS"
   | "CIERRE_CURSOS"
   | "HORARIO_PROFESOR"
@@ -373,6 +374,7 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
   const [busquedaEstudianteReporte, setBusquedaEstudianteReporte] = useState<string>("");
   const [gradoReporte, setGradoReporte] = useState<string>("");
   const [tipoEstudianteReporte, setTipoEstudianteReporte] = useState<string>("");
+  const [estadoMatriculaReporte, setEstadoMatriculaReporte] = useState<string>("");
   const [adecuacionReporte, setAdecuacionReporte] = useState<string>("");
   const [desde, setDesde] = useState<string>("");
   const [hasta, setHasta] = useState<string>("");
@@ -446,6 +448,16 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
     }).catch(() => window.alert("No se pudieron cargar los filtros del reporte."));
   }, []);
 
+  useEffect(() => {
+    if (tipo !== "MATRICULADOS") return;
+    api.get("/reportes/gestion-filtros", { params: { incluirAniosInactivos: 1 } })
+      .then((r) => {
+        const anios = r.data?.data?.aniosLectivos;
+        if (Array.isArray(anios)) setAniosLectivos(anios);
+      })
+      .catch(() => window.alert("No se pudieron cargar los cursos lectivos para el reporte de matriculados."));
+  }, [tipo]);
+
   const alumnosFiltrados = useMemo(() => {
     let base = alumnos;
     if (grupoId) base = base.filter((a) => String(a.GrupoId) === String(grupoId));
@@ -462,7 +474,7 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
     const values = new Set<number>();
     secciones.forEach((item) => {
       const grado = getGradoFromGrupoNombre(item.GrupoNombre);
-      if (Number.isFinite(grado) && grado >= 7 && grado <= 12) values.add(grado);
+      if (Number.isFinite(grado) && grado > 0) values.add(grado);
     });
     return Array.from(values).sort((a, b) => a - b);
   }, [secciones]);
@@ -525,6 +537,7 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
     setBusquedaEstudianteReporte("");
     setGradoReporte("");
     setTipoEstudianteReporte("");
+    setEstadoMatriculaReporte("");
     setAdecuacionReporte("");
     setModoPromedios("PERIODO");
     setDesde("");
@@ -747,7 +760,7 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
         return;
       }
 
-      if (tipo === "ESTUDIANTES") {
+      if (tipo === "ESTUDIANTES" || tipo === "MATRICULADOS") {
         const response = await api.get("/reportes/gestion-profe", {
           params: {
             tipo,
@@ -755,7 +768,11 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
             grado: gradoReporte || undefined,
             grupoId: grupoId || undefined,
             tipoEstudiante: tipoEstudianteReporte || undefined,
-            adecuacion: adecuacionReporte || undefined
+            adecuacion: adecuacionReporte || undefined,
+            anioLectivoId: tipo === "MATRICULADOS" ? anioLectivoIdReporte || undefined : undefined,
+            estadoMatricula: tipo === "MATRICULADOS" ? estadoMatriculaReporte || undefined : undefined,
+            desde: tipo === "MATRICULADOS" ? desde || undefined : undefined,
+            hasta: tipo === "MATRICULADOS" ? hasta || undefined : undefined
           }
         });
         setFilas(Array.isArray(response.data?.data) ? response.data.data : []);
@@ -999,7 +1016,7 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
       return;
     }
 
-    if (tipo === "ESTUDIANTES") {
+    if (tipo === "ESTUDIANTES" || tipo === "MATRICULADOS") {
       const headers = ["Línea", ...getReporteVisibleKeys(filas[0])];
       const thead = `<tr>${headers.map((h) => `<th style="border:1px solid #cbd5e1;padding:8px;background:#f1f5f9;font-weight:700">${escapeHtml(h)}</th>`).join("")}</tr>`;
       const tbody = filas.map((f, idx) => {
@@ -1007,9 +1024,10 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
         const row = [idx + 1, ...headers.slice(1).map((h) => f[h])];
         return `<tr>${row.map((c) => `<td style="border:1px solid #cbd5e1;padding:8px;background:${getReporteZebraBackground(idx)};${rowStyle}">${escapeHtml(c)}</td>`).join("")}</tr>`;
       }).join("");
-      const html = `<!doctype html><html><head><meta charset="utf-8" /></head><body><h3>Reporte de estudiantes</h3><table style="border-collapse:collapse">${thead}${tbody}</table></body></html>`;
+      const tituloReporte = tipo === "MATRICULADOS" ? "Reporte de matriculados" : "Reporte de estudiantes";
+      const html = `<!doctype html><html><head><meta charset="utf-8" /></head><body><h3>${tituloReporte}</h3><table style="border-collapse:collapse">${thead}${tbody}</table></body></html>`;
       const blob = new Blob([`\ufeff${html}`], { type: "application/vnd.ms-excel;charset=utf-8;" });
-      descargarBlob(blob, "reporte-estudiantes.xls");
+      descargarBlob(blob, tipo === "MATRICULADOS" ? "reporte-matriculados.xls" : "reporte-estudiantes.xls");
       return;
     }
 
@@ -1527,6 +1545,10 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
                 onChange={(e) => {
                   const nextTipo = e.target.value as TipoReporte;
                   setTipo(nextTipo);
+                  if (nextTipo === "MATRICULADOS") {
+                    setDesde("");
+                    setHasta("");
+                  }
                   setFilas([]);
                   setAsistenciaRows([]);
                   setBoletasRows([]);
@@ -1543,6 +1565,7 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
                   setBusquedaEstudianteReporte("");
                   setGradoReporte("");
                   setTipoEstudianteReporte("");
+                  setEstadoMatriculaReporte("");
                   setAdecuacionReporte("");
                   setModoPromedios("PERIODO");
                 }}
@@ -1552,6 +1575,7 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
                 <option value="SITUACIONES_ESPECIALES">Situaciones especiales</option>
                 <option value="SECCIONES">Secciones</option>
                 <option value="ESTUDIANTES">Estudiante</option>
+                <option value="MATRICULADOS">Matriculados</option>
                 <option value="PROMEDIOS_ACADEMICOS">Promedios Académicos</option>
                 <option value="HORARIO_PROFESOR">Horario profesor</option>
                 <option value="HORARIO_SECCION">Horario sección</option>
@@ -1724,12 +1748,18 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
                 <label>Grado
                   <select value={gradoReporte} onChange={(e) => { setGradoReporte(e.target.value); setFilas([]); }}>
                     <option value="">Todos</option>
-                    {gradosDisponibles.map((grado) => <option key={grado} value={grado}>{grado}</option>)}
+                    {gradosDisponibles.filter((grado) => grado >= 7 && grado <= 12).map((grado) => <option key={grado} value={grado}>{grado}</option>)}
                   </select>
                 </label>
               </>
-            ) : tipo === "ESTUDIANTES" ? (
+            ) : tipo === "ESTUDIANTES" || tipo === "MATRICULADOS" ? (
               <>
+                {tipo === "MATRICULADOS" ? <label>Curso lectivo
+                  <select value={anioLectivoIdReporte} onChange={(e) => { setAnioLectivoIdReporte(e.target.value); setFilas([]); }}>
+                    <option value="">Todos</option>
+                    {aniosLectivos.map((item) => <option key={item.AnioLectivoId} value={item.AnioLectivoId}>{item.Nombre}</option>)}
+                  </select>
+                </label> : null}
                 <label>Buscar estudiante
                   <input
                     type="text"
@@ -1747,7 +1777,7 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
                     }}
                   >
                     <option value="">Todos los grados</option>
-                    {gradosDisponibles.map((grado) => <option key={grado} value={grado}>{grado}</option>)}
+                    {gradosDisponibles.filter((grado) => tipo === "MATRICULADOS" || (grado >= 7 && grado <= 12)).map((grado) => <option key={grado} value={grado}>{grado}</option>)}
                   </select>
                 </label>
                 <label>Sección
@@ -1762,6 +1792,15 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
                     {tiposEstudiante.map((item) => <option key={item.Valor} value={item.Valor}>{item.Descripcion}</option>)}
                   </select>
                 </label>
+                {tipo === "MATRICULADOS" ? <label>Estado Matrícula
+                  <select value={estadoMatriculaReporte} onChange={(e) => { setEstadoMatriculaReporte(e.target.value); setFilas([]); }}>
+                    <option value="">Todos</option>
+                    <option value="ACTIVA">Activa</option>
+                    <option value="INACTIVA">Inactiva</option>
+                    <option value="PENDIENTE (ANTICIPADA)">Pendiente (anticipada)</option>
+                    <option value="PREINSCRITO (SIN MATRÍCULA)">Preinscrito (sin matrícula)</option>
+                  </select>
+                </label> : null}
                 <label>Adecuación
                   <select value={adecuacionReporte} onChange={(e) => setAdecuacionReporte(e.target.value)}>
                     <option value="">Todas</option>
@@ -1796,10 +1835,10 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
                 </label>
               </>
             )}
-            {tipo === "ASISTENCIA" || tipo === "BOLETAS" || tipo === "SITUACIONES_ESPECIALES" || tipo === "TRASLADOS_SECCIONES" ? (
+            {tipo === "ASISTENCIA" || tipo === "BOLETAS" || tipo === "SITUACIONES_ESPECIALES" || tipo === "TRASLADOS_SECCIONES" || tipo === "MATRICULADOS" ? (
               <>
-                <label>Desde<input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} /></label>
-                <label>Hasta<input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} /></label>
+                <label>{tipo === "MATRICULADOS" ? "Fecha de matrícula desde" : "Desde"}<input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} /></label>
+                <label>{tipo === "MATRICULADOS" ? "Fecha de matrícula hasta" : "Hasta"}<input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} /></label>
               </>
             ) : null}
           </div>
@@ -1815,7 +1854,7 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
             <div style={{ marginBottom: 14, padding: 14, borderRadius: 14, background: "#102738", border: "1px solid #24465d" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 12, flexWrap: "wrap" }}>
                 <strong style={{ color: "#f8fafc", fontSize: 16 }}>
-                  {tipo === "ESTUDIANTES" ? "Consultando estudiantes" : "Consultando reporte"}
+                  {tipo === "MATRICULADOS" ? "Consultando matriculados" : tipo === "ESTUDIANTES" ? "Consultando estudiantes" : "Consultando reporte"}
                 </strong>
                 <span style={{ color: "#67e8f9", fontSize: 22, fontWeight: 800, minWidth: 72, textAlign: "right" }}>
                   {progressPct}%
@@ -1831,7 +1870,7 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
                 />
               </div>
               <p style={{ margin: "8px 0 0", color: "#dbe7f5", fontWeight: 600 }}>
-                {tipo === "ESTUDIANTES" ? "Preparando y cargando resultados del reporte." : "Procesando la consulta y preparando resultados."}
+                {tipo === "MATRICULADOS" ? "Preparando el listado de estudiantes matriculados." : tipo === "ESTUDIANTES" ? "Preparando y cargando resultados del reporte." : "Procesando la consulta y preparando resultados."}
               </p>
             </div>
           ) : null}
@@ -2178,7 +2217,7 @@ export default function ReportesPage({ guia, tipoInicial = "ASISTENCIA" }: { gui
                 </tbody>
               </table>
             </div>
-          ) : tipo === "ESTUDIANTES" ? (
+          ) : tipo === "ESTUDIANTES" || tipo === "MATRICULADOS" ? (
             <div className="table-wrap">
               <table className="adecuacion-zebra-list" style={{ borderCollapse: "separate", borderSpacing: 0, width: "100%" }}>
                 <thead>

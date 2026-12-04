@@ -36,8 +36,13 @@ export default function BoletaMatriculaPage() {
 
   return (
     <div className="stack">
+      <style>{`@media print {
+        .boleta-page-actions { display: none !important; }
+        #boleta-document { margin: 0 !important; padding: 0 !important; overflow: visible !important; }
+      }`}</style>
       <section className="card">
         <div
+          className="boleta-page-actions"
           style={{
             display: "flex",
             justifyContent: "space-between",
@@ -62,6 +67,7 @@ export default function BoletaMatriculaPage() {
 
         {errorMessage && (
           <div
+            id="boleta-document"
             style={{
               marginBottom: "12px",
               padding: "10px 12px",
