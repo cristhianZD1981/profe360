@@ -1125,17 +1125,16 @@ function buildBoletaHtml(params: {
     }
 
     @media print {
-      @page { size: letter portrait; margin: 0.18in; }
+      @page { size: auto; margin: 5mm; }
       #boleta-document > .page:first-child {
-        width: 100%; height: 10.6in; margin: 0; padding: 0 7px 8px;
-        overflow: hidden; zoom: .97; border: 0; box-shadow: none;
+        box-sizing: border-box; width: 100%; min-height: 0; height: auto;
+        margin: 0; padding: 0 0 2mm; overflow: visible; zoom: .95; border: 0; box-shadow: none;
       }
-      #boleta-document > .page:first-child .top-header { grid-template-columns: 38% minmax(0, 1fr) 124px; min-height: 108px; padding: 2px 0; }
-      #boleta-document > .page:first-child .top-left,
+      #boleta-document > .page:first-child .top-header { display: block; width: 100%; min-height: 0; padding: 0 0 2px; }
+      #boleta-document > .page:first-child .top-left { display: block; width: 100%; min-height: 0; overflow: visible; }
+      #boleta-document > .page:first-child .top-left img { display: block; width: 100%; height: auto; max-height: none; object-fit: contain; }
       #boleta-document > .page:first-child .top-center,
-      #boleta-document > .page:first-child .top-right { min-height: 102px; }
-      #boleta-document > .page:first-child .top-left img { max-height: 92px; }
-      #boleta-document > .page:first-child .top-right img { width: 116px; height: 102px; transform: scale(1.1); }
+      #boleta-document > .page:first-child .top-right { display: none !important; }
       #boleta-document > .page:first-child .titulo { font-size: 16px; margin: 4px 0; padding: 2px 0; }
       #boleta-document > .page:first-child .box { margin-bottom: 4px; padding: 2px; }
       #boleta-document > .page:first-child .box-title { font-size: 10px; padding: 1px 4px; margin-bottom: 2px; }
@@ -1151,14 +1150,14 @@ function buildBoletaHtml(params: {
       #boleta-document > .page:first-child .observaciones-box { min-height: 38px; padding: 3px; font-size: 9px; }
       #boleta-document > .page:first-child .footer { font-size: 7px; margin-top: 3px; padding-top: 2px; }
       .authorization-page, .transport-scholarship-page {
-        width:auto; min-height:0; height:10.6in; margin:0; padding:0.25in 0.42in;
+        box-sizing:border-box; width:100%; min-height:0; height:auto; margin:0; padding:0.18in 0.25in;
         border:0; box-shadow:none; break-before:page; page-break-before:always;
       }
-      #boleta-document > .page:first-child:not(:last-child), .authorization-page:not(:last-child) {
+      #boleta-document > .page:not(:last-child) {
         break-after:page; page-break-after:always;
       }
-      .page { break-inside:avoid; page-break-inside:avoid; }
-      body > .authorization-page:first-child { break-before:auto; page-break-before:auto; }
+      #boleta-document > .page { break-inside:avoid; page-break-inside:avoid; }
+      #boleta-document > .authorization-page:first-child { break-before:auto; page-break-before:auto; }
       .authorization-page { overflow:hidden; font-size:10.3px; line-height:1.22; }
       .authorization-page h1 { font-size:15px; line-height:1.18; margin:4px 152px 8px 0; }
       .authorization-page .institution-logo { width:136px; height:116px; margin:0 0 8px 12px; transform:scale(1.12); transform-origin:top right; }
@@ -1174,7 +1173,7 @@ function buildBoletaHtml(params: {
       .authorization-page .signature-line { width:42%; height:20px; margin:8px 0 3px; }
       .transport-scholarship-page h1 { margin-top:1.7in; }
       .transport-scholarship-page {
-        width:7.94in; height:10.27in; min-height:0; margin:0; padding:0;
+        width:100%; height:auto; aspect-ratio:900 / 1165; min-height:0; margin:0; padding:0;
         border:0; box-shadow:none; overflow:hidden; break-before:page; page-break-before:always;
       }
       .transport-data-field { font-size:7pt; }

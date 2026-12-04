@@ -35,12 +35,21 @@ export default function BoletaMatriculaPage() {
   }, [matriculaId]);
 
   return (
-    <div className="stack">
+    <div className="stack boleta-print-view">
       <style>{`@media print {
+        @page { size: auto; margin: 5mm; }
+        body:has(.boleta-print-view) { margin: 0 !important; padding: 0 !important; background: #fff !important; }
+        .shell:has(.boleta-print-view) { display: block !important; min-height: 0 !important; }
+        .shell:has(.boleta-print-view) > .sidebar,
+        .shell:has(.boleta-print-view) > .sidebar-collapse-toggle,
+        .shell:has(.boleta-print-view) > .content > .topbar { display: none !important; }
+        .shell:has(.boleta-print-view) > .content { width: 100% !important; min-width: 0 !important; margin: 0 !important; padding: 0 !important; }
+        .boleta-print-view, .boleta-print-card { display: block !important; width: 100% !important; max-width: none !important; margin: 0 !important; padding: 0 !important; }
+        .boleta-print-card { border: 0 !important; border-radius: 0 !important; box-shadow: none !important; backdrop-filter: none !important; background: #fff !important; }
         .boleta-page-actions { display: none !important; }
-        #boleta-document { margin: 0 !important; padding: 0 !important; overflow: visible !important; }
+        #boleta-document { display: block !important; width: 100% !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; }
       }`}</style>
-      <section className="card">
+      <section className="card boleta-print-card">
         <div
           className="boleta-page-actions"
           style={{
@@ -67,7 +76,6 @@ export default function BoletaMatriculaPage() {
 
         {errorMessage && (
           <div
-            id="boleta-document"
             style={{
               marginBottom: "12px",
               padding: "10px 12px",
@@ -83,6 +91,7 @@ export default function BoletaMatriculaPage() {
 
         {!loading && !errorMessage && html && (
           <div
+            id="boleta-document"
             style={{
               background: "#ffffff",
               borderRadius: "12px",
