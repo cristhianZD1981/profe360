@@ -874,26 +874,29 @@ function buildBoletaHtml(params: {
     }
 
     .top-header {
-      display: grid;
-      grid-template-columns: 380px minmax(0, 1fr) 132px;
+      display: flex;
       align-items: center;
-      gap: 0;
+      width: 100%;
       padding: 4px 0 2px 0;
       border-bottom: 1px solid #444;
-      min-height: 110px;
+      min-height: 0;
     }
 
     .top-left {
       display: flex;
       align-items: center;
-      justify-content: flex-start;
-      min-height: 102px;
+      justify-content: center;
+      flex: 1 1 auto;
+      width: auto;
+      min-width: 0;
+      min-height: 0;
       overflow: hidden;
     }
 
     .top-left img {
       width: 100%;
-      max-height: 96px;
+      height: auto;
+      max-height: none;
       object-fit: contain;
       display: block;
     }
@@ -930,13 +933,15 @@ function buildBoletaHtml(params: {
       display: flex;
       align-items: center;
       justify-content: center;
-      min-height: 102px;
+      flex: 0 0 128px;
+      width: 128px;
+      min-height: 0;
       padding-left: 4px;
     }
 
     .top-right img {
-      width: 124px;
-      height: 110px;
+      width: 112px;
+      height: 102px;
       object-fit: contain;
       display: block;
     }
@@ -1130,25 +1135,25 @@ function buildBoletaHtml(params: {
         box-sizing: border-box; width: 111.12%; min-height: 0; height: 11.7in;
         margin: 0; padding: 0 0 2mm; overflow: hidden; zoom: .9; border: 0; box-shadow: none;
       }
-      #boleta-document > .page:first-child .top-header { display: block; width: 100%; min-height: 0; padding: 0 0 2px; }
-      #boleta-document > .page:first-child .top-left { display: block; width: 100%; min-height: 0; overflow: visible; }
+      #boleta-document > .page:first-child .top-header { display: flex; align-items: center; width: 100%; min-height: 0; padding: 0 0 2px; }
+      #boleta-document > .page:first-child .top-left { display: flex; flex: 1 1 auto; width: auto; min-width: 0; min-height: 0; overflow: hidden; }
       #boleta-document > .page:first-child .top-left img { display: block; width: 100%; height: auto; max-height: none; object-fit: contain; }
-      #boleta-document > .page:first-child .top-center,
-      #boleta-document > .page:first-child .top-right { display: none !important; }
-      #boleta-document > .page:first-child .titulo { font-size: 16px; margin: 4px 0; padding: 2px 0; }
-      #boleta-document > .page:first-child .box { margin-bottom: 4px; padding: 2px; }
-      #boleta-document > .page:first-child .box-title { font-size: 10px; padding: 1px 4px; margin-bottom: 2px; }
-      #boleta-document > .page:first-child .form-table { font-size: 9.5px; }
-      #boleta-document > .page:first-child .form-table td { padding: 1px 3px; }
-      #boleta-document > .page:first-child .label { font-size: 8.5px; }
-      #boleta-document > .page:first-child .value { min-height: 11px; margin-top: 1px; font-size: 9.5px; line-height: 1.08; }
-      #boleta-document > .page:first-child .firma-wrap { gap: 12px; margin-top: 10px; margin-bottom: 5px; }
-      #boleta-document > .page:first-child .firma-box { height: 52px; }
-      #boleta-document > .page:first-child .firma-linea { height: 32px; }
-      #boleta-document > .page:first-child .firma-label { font-size: 8px; }
-      #boleta-document > .page:first-child .observaciones-grid { gap: 8px; }
-      #boleta-document > .page:first-child .observaciones-box { min-height: 38px; padding: 3px; font-size: 9px; }
-      #boleta-document > .page:first-child .footer { font-size: 7px; margin-top: 3px; padding-top: 2px; }
+      #boleta-document > .page:first-child .top-right { position: static; display: flex !important; visibility: visible; flex: 0 0 116px; align-items: center; justify-content: center; width: 116px; min-height: 0; padding-left: 4px; }
+      #boleta-document > .page:first-child .top-right img { display: block !important; visibility: visible; width: 104px; height: 96px; object-fit: contain; }
+      #boleta-document > .page:first-child .titulo { font-size: 18px; margin: 6px 0; padding: 3px 0; }
+      #boleta-document > .page:first-child .box { margin-bottom: 6px; padding: 3px; }
+      #boleta-document > .page:first-child .box-title { font-size: 11px; padding: 2px 5px; margin-bottom: 3px; }
+      #boleta-document > .page:first-child .form-table { font-size: 11px; }
+      #boleta-document > .page:first-child .form-table td { padding: 3px 4px; }
+      #boleta-document > .page:first-child .label { font-size: 9.5px; }
+      #boleta-document > .page:first-child .value { min-height: 14px; margin-top: 2px; font-size: 11px; line-height: 1.12; }
+      #boleta-document > .page:first-child .firma-wrap { gap: 16px; margin-top: 14px; margin-bottom: 8px; }
+      #boleta-document > .page:first-child .firma-box { height: 58px; }
+      #boleta-document > .page:first-child .firma-linea { height: 36px; }
+      #boleta-document > .page:first-child .firma-label { font-size: 9px; }
+      #boleta-document > .page:first-child .observaciones-grid { gap: 10px; }
+      #boleta-document > .page:first-child .observaciones-box { min-height: 50px; padding: 4px; font-size: 10px; }
+      #boleta-document > .page:first-child .footer { font-size: 8px; margin-top: 4px; padding-top: 3px; }
       .authorization-page, .transport-scholarship-page {
         box-sizing:border-box; width:100%; min-height:0; height:auto; margin:0; padding:0.18in 0.25in;
         border:0; box-shadow:none; break-before:page; page-break-before:always;
@@ -1173,8 +1178,9 @@ function buildBoletaHtml(params: {
       .authorization-page .signature-line { width:42%; height:20px; margin:8px 0 3px; }
       .transport-scholarship-page h1 { margin-top:1.7in; }
       #boleta-document > .transport-scholarship-page {
-        width:114.95%; height:auto; aspect-ratio:900 / 1165; min-height:0; margin:0; padding:0; zoom:.87;
+        box-sizing:border-box; width:100%; height:auto; aspect-ratio:900 / 1165; min-height:0; margin:0; padding:0;
         border:0; box-shadow:none; overflow:hidden; break-before:page; page-break-before:always;
+        break-inside:avoid; page-break-inside:avoid;
       }
       .transport-data-field { font-size:7pt; }
       body {
@@ -1202,23 +1208,10 @@ function buildBoletaHtml(params: {
         }
       </div>
 
-      <div class="top-center">
-        <div class="line-1">${escapeHtml(institucion?.RegionalEducativa || "")}</div>
-        <div class="line-2">
-          ${
-            institucion?.CircuitoEducativo
-              ? `Supervisión de Centros Educativos, ${escapeHtml(institucion.CircuitoEducativo)}`
-              : ""
-          }
-        </div>
-        <div class="line-3">${escapeHtml(nombreInstitucionCabecera)}</div>
-        <div class="line-4"></div>
-      </div>
-
       <div class="top-right">
         ${
           institucion?.LogoUrl
-            ? `<img src="${escapeHtml(institucion.LogoUrl)}" alt="Logo de la institución" />`
+            ? `<img src="${escapeHtml(institucion.LogoUrl)}" alt="Escudo del colegio" />`
             : ``
         }
       </div>
