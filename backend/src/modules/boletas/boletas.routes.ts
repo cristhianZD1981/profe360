@@ -1127,8 +1127,8 @@ function buildBoletaHtml(params: {
     @media print {
       @page { size: auto; margin: 5mm; }
       #boleta-document > .page:first-child {
-        box-sizing: border-box; width: 100%; min-height: 0; height: auto;
-        margin: 0; padding: 0 0 2mm; overflow: visible; zoom: .95; border: 0; box-shadow: none;
+        box-sizing: border-box; width: 111.12%; min-height: 0; height: 11.7in;
+        margin: 0; padding: 0 0 2mm; overflow: hidden; zoom: .9; border: 0; box-shadow: none;
       }
       #boleta-document > .page:first-child .top-header { display: block; width: 100%; min-height: 0; padding: 0 0 2px; }
       #boleta-document > .page:first-child .top-left { display: block; width: 100%; min-height: 0; overflow: visible; }
@@ -1156,7 +1156,7 @@ function buildBoletaHtml(params: {
       #boleta-document > .page:not(:last-child) {
         break-after:page; page-break-after:always;
       }
-      #boleta-document > .page { break-inside:avoid; page-break-inside:avoid; }
+      #boleta-document > .page { break-inside:avoid !important; page-break-inside:avoid !important; }
       #boleta-document > .authorization-page:first-child { break-before:auto; page-break-before:auto; }
       .authorization-page { overflow:hidden; font-size:10.3px; line-height:1.22; }
       .authorization-page h1 { font-size:15px; line-height:1.18; margin:4px 152px 8px 0; }
@@ -1172,8 +1172,8 @@ function buildBoletaHtml(params: {
       .authorization-page .signature-area p { margin:3px 0; }
       .authorization-page .signature-line { width:42%; height:20px; margin:8px 0 3px; }
       .transport-scholarship-page h1 { margin-top:1.7in; }
-      .transport-scholarship-page {
-        width:100%; height:auto; aspect-ratio:900 / 1165; min-height:0; margin:0; padding:0;
+      #boleta-document > .transport-scholarship-page {
+        width:114.95%; height:auto; aspect-ratio:900 / 1165; min-height:0; margin:0; padding:0; zoom:.87;
         border:0; box-shadow:none; overflow:hidden; break-before:page; page-break-before:always;
       }
       .transport-data-field { font-size:7pt; }
