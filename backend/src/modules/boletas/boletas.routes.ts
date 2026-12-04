@@ -748,9 +748,13 @@ function buildBoletaHtml(params: {
     : "";
   const autorizacionWhatsAppHtml = incluirAutorizacionWhatsApp ? `
     <section class="page authorization-page">
-      ${authorizationLogo}
-      <h1>AUTORIZACIÓN PARA EL ENVÍO DE COMUNICADOS INSTITUCIONALES POR WHATSAPP</h1>
-      <div class="school-name">${escapeHtml(nombreInstitucionCabecera)}</div>
+      <header class="authorization-header">
+        ${authorizationLogo}
+        <div class="authorization-heading">
+          <h1>AUTORIZACIÓN PARA EL ENVÍO DE COMUNICADOS INSTITUCIONALES POR WHATSAPP</h1>
+          <div class="school-name">${escapeHtml(nombreInstitucionCabecera)}</div>
+        </div>
+      </header>
       <p>La presente autorización tiene como finalidad permitir a la institución educativa utilizar la aplicación WhatsApp como medio oficial complementario de comunicación para el envío de información relacionada con el proceso educativo, administrativo y formativo del estudiante.</p>
       <p>Yo, <strong>${escapeHtml(nombreFirmante)}</strong>, portador(a) de la cédula de identidad número <strong>${escapeHtml(cedulaFirmante)}</strong>, en calidad de:</p>
       <div class="identity-checks"><span>${checkbox(autorizacionEncargado)} Encargado(a) legal del estudiante</span><span>${checkbox(autorizacionEstudiante)} Estudiante mayor de edad</span></div>
@@ -1059,22 +1063,36 @@ function buildBoletaHtml(params: {
       text-align: center;
       font-size: 17px;
       line-height: 1.25;
-      margin: 8px 158px 8px 0;
+      margin: 0;
     }
 
-    .authorization-page .institution-logo, .transport-scholarship-page .institution-logo {
-      float: right;
-      width: 144px;
-      height: 124px;
+    .authorization-header {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 22px;
+      margin-bottom: 18px;
+    }
+
+    .authorization-page .institution-logo {
+      flex: 0 0 168px;
+      width: 168px;
+      height: 140px;
       object-fit: contain;
-      margin: 0 0 8px 14px;
+      margin: 0;
     }
 
-    .authorization-page .school-name, .transport-scholarship-page .school-name {
+    .authorization-heading {
+      flex: 1 1 auto;
+      min-width: 0;
+      text-align: center;
+    }
+
+    .authorization-page .school-name {
       text-align: center;
       font-size: 13px;
       font-weight: 700;
-      margin: 0 158px 20px 0;
+      margin: 8px 0 0;
     }
 
     .authorization-page p { margin: 10px 0; font-size: 11.5px; text-align: justify; }
@@ -1130,62 +1148,62 @@ function buildBoletaHtml(params: {
     }
 
     @media print {
-      @page { size: auto; margin: 5mm; }
-      #boleta-document > .page:first-child {
+      @page { size: letter portrait; margin: 5mm; }
+      body { margin: 0; background: #fff; }
+      body > .matricula-page {
         box-sizing: border-box; width: 111.12%; min-height: 0; height: 11.7in;
         margin: 0; padding: 0 0 2mm; overflow: hidden; zoom: .9; border: 0; box-shadow: none;
       }
-      #boleta-document > .page:first-child .top-header { display: flex; align-items: center; width: 100%; min-height: 0; padding: 0 0 2px; }
-      #boleta-document > .page:first-child .top-left { display: flex; flex: 1 1 auto; width: auto; min-width: 0; min-height: 0; overflow: hidden; }
-      #boleta-document > .page:first-child .top-left img { display: block; width: 100%; height: auto; max-height: none; object-fit: contain; }
-      #boleta-document > .page:first-child .top-right { position: static; display: flex !important; visibility: visible; flex: 0 0 116px; align-items: center; justify-content: center; width: 116px; min-height: 0; padding-left: 4px; }
-      #boleta-document > .page:first-child .top-right img { display: block !important; visibility: visible; width: 104px; height: 96px; object-fit: contain; }
-      #boleta-document > .page:first-child .titulo { font-size: 18px; margin: 6px 0; padding: 3px 0; }
-      #boleta-document > .page:first-child .box { margin-bottom: 6px; padding: 3px; }
-      #boleta-document > .page:first-child .box-title { font-size: 11px; padding: 2px 5px; margin-bottom: 3px; }
-      #boleta-document > .page:first-child .form-table { font-size: 11px; }
-      #boleta-document > .page:first-child .form-table td { padding: 3px 4px; }
-      #boleta-document > .page:first-child .label { font-size: 9.5px; }
-      #boleta-document > .page:first-child .value { min-height: 14px; margin-top: 2px; font-size: 11px; line-height: 1.12; }
-      #boleta-document > .page:first-child .firma-wrap { gap: 16px; margin-top: 14px; margin-bottom: 8px; }
-      #boleta-document > .page:first-child .firma-box { height: 58px; }
-      #boleta-document > .page:first-child .firma-linea { height: 36px; }
-      #boleta-document > .page:first-child .firma-label { font-size: 9px; }
-      #boleta-document > .page:first-child .observaciones-grid { gap: 10px; }
-      #boleta-document > .page:first-child .observaciones-box { min-height: 50px; padding: 4px; font-size: 10px; }
-      #boleta-document > .page:first-child .footer { font-size: 8px; margin-top: 4px; padding-top: 3px; }
+      body > .matricula-page .top-header { display: flex; align-items: center; width: 100%; min-height: 0; padding: 0 0 2px; }
+      body > .matricula-page .top-left { display: flex; flex: 1 1 auto; width: auto; min-width: 0; min-height: 0; overflow: hidden; }
+      body > .matricula-page .top-left img { display: block; width: 100%; height: auto; max-height: none; object-fit: contain; }
+      body > .matricula-page .top-right { position: static; display: flex !important; visibility: visible; flex: 0 0 116px; align-items: center; justify-content: center; width: 116px; min-height: 0; padding-left: 4px; }
+      body > .matricula-page .top-right img { display: block !important; visibility: visible; width: 104px; height: 96px; object-fit: contain; }
+      body > .matricula-page .titulo { font-size: 18px; margin: 6px 0; padding: 3px 0; }
+      body > .matricula-page .box { margin-bottom: 6px; padding: 3px; }
+      body > .matricula-page .box-title { font-size: 11px; padding: 2px 5px; margin-bottom: 3px; }
+      body > .matricula-page .form-table { font-size: 11px; }
+      body > .matricula-page .form-table td { padding: 3px 4px; }
+      body > .matricula-page .label { font-size: 9.5px; }
+      body > .matricula-page .value { min-height: 14px; margin-top: 2px; font-size: 11px; line-height: 1.12; }
+      body > .matricula-page .firma-wrap { gap: 16px; margin-top: 14px; margin-bottom: 8px; }
+      body > .matricula-page .firma-box { height: 58px; }
+      body > .matricula-page .firma-linea { height: 36px; }
+      body > .matricula-page .firma-label { font-size: 9px; }
+      body > .matricula-page .observaciones-grid { gap: 10px; }
+      body > .matricula-page .observaciones-box { min-height: 50px; padding: 4px; font-size: 10px; }
+      body > .matricula-page .footer { font-size: 8px; margin-top: 4px; padding-top: 3px; }
       .authorization-page, .transport-scholarship-page {
-        box-sizing:border-box; width:100%; min-height:0; height:auto; margin:0; padding:0.18in 0.25in;
-        border:0; box-shadow:none; break-before:page; page-break-before:always;
+        box-sizing:border-box; width:100%; min-height:0; margin:0 auto;
+        border:0; box-shadow:none; break-inside:avoid; page-break-inside:avoid;
       }
-      #boleta-document > .page:not(:last-child) {
-        break-after:page; page-break-after:always;
+      body > .authorization-page, body > .transport-scholarship-page { break-before:page; page-break-before:always; }
+      body > .authorization-page:first-child { break-before:auto; page-break-before:auto; }
+      .authorization-page {
+        height:10.6in; padding:0.2in 0.3in; overflow:hidden;
+        display:flex; flex-direction:column; justify-content:space-between; gap:0.045in;
+        font-size:11pt; line-height:1.24;
       }
-      #boleta-document > .page { break-inside:avoid !important; page-break-inside:avoid !important; }
-      #boleta-document > .authorization-page:first-child { break-before:auto; page-break-before:auto; }
-      .authorization-page { overflow:hidden; font-size:10.3px; line-height:1.22; }
-      .authorization-page h1 { font-size:15px; line-height:1.18; margin:4px 152px 8px 0; }
-      .authorization-page .institution-logo { width:136px; height:116px; margin:0 0 8px 12px; transform:scale(1.12); transform-origin:top right; }
-      .authorization-page .school-name { font-size:11px; margin:0 152px 10px 0; }
-      .authorization-page p { margin:6px 0; font-size:10.2px; line-height:1.22; text-align:justify; }
-      .authorization-page .identity-checks { gap:5px 18px; margin:6px 0; font-size:10.2px; }
-      .authorization-page .student-data { margin:8px 0; font-size:10.2px; }
-      .authorization-page .student-data td { padding:4px 5px; }
-      .authorization-page .terms { padding-left:18px; margin:4px 0 6px; }
-      .authorization-page .terms li { margin:0 0 4px; font-size:10px; line-height:1.2; text-align:justify; }
-      .authorization-page .signature-area { margin-top:8px; font-size:10.2px; line-height:1.2; }
-      .authorization-page .signature-area p { margin:3px 0; }
-      .authorization-page .signature-line { width:42%; height:20px; margin:8px 0 3px; }
-      .transport-scholarship-page h1 { margin-top:1.7in; }
-      #boleta-document > .transport-scholarship-page {
-        box-sizing:border-box; width:100%; height:auto; aspect-ratio:900 / 1165; min-height:0; margin:0; padding:0;
-        border:0; box-shadow:none; overflow:hidden; break-before:page; page-break-before:always;
+      .authorization-header { gap:0.22in; margin:0 0 0.04in; }
+      .authorization-page .institution-logo { flex-basis:1.55in; width:1.55in; height:1.35in; }
+      .authorization-page h1 { font-size:16pt; line-height:1.16; }
+      .authorization-page .school-name { font-size:12.5pt; margin-top:0.09in; }
+      .authorization-page p { margin:0; font-size:11pt; line-height:1.24; text-align:justify; }
+      .authorization-page .identity-checks { gap:0.08in 0.25in; margin:0; font-size:11pt; }
+      .authorization-page .student-data { margin:0; font-size:11pt; }
+      .authorization-page .student-data td { padding:0.07in 0.09in; }
+      .authorization-page .terms { padding-left:0.24in; margin:0; }
+      .authorization-page .terms li { margin:0 0 0.04in; font-size:10.5pt; line-height:1.22; text-align:justify; }
+      .authorization-page .signature-area { margin-top:0; font-size:11pt; line-height:1.2; }
+      .authorization-page .signature-area p { margin:0.035in 0; }
+      .authorization-page .signature-line { width:48%; height:0.27in; margin:0.08in 0 0.03in; }
+      body > .transport-scholarship-page {
+        position:relative; width:8.1in; max-width:100%; height:auto; aspect-ratio:900 / 1165;
+        min-height:0; padding:0; overflow:hidden;
         break-inside:avoid; page-break-inside:avoid;
       }
-      .transport-data-field { font-size:7pt; }
-      body {
-        background: #fff;
-      }
+      .transport-form-background, .transport-form-overlays { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+      .transport-data-field { font-size:7.5pt; }
 
       .page {
         width: auto;
@@ -1197,7 +1215,7 @@ function buildBoletaHtml(params: {
   </style>
 </head>
 <body>
-  <div class="page">
+  <div class="page matricula-page">
 
     <div class="top-header">
       <div class="top-left">
